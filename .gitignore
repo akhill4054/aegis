@@ -13,3 +13,9 @@ __pycache__/
 /dist/
 *.test
 coverage.out
+
+# Script data
+scripts/ingestion/**/input/
+scripts/ingestion/**/output/
+scripts/evaluation/**/input/
+scripts/evaluation/**/output/
