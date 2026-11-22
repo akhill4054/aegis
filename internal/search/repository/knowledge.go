@@ -23,6 +23,45 @@ func NewKnowledgeRepository(pool *pgxpool.Pool) *KnowledgeRepository {
 	return &KnowledgeRepository{pool: pool}
 }
 
+const upsertDocumentQuery = `
+	INSERT INTO documents (
+		document_code,
+		metadata,
+		created_at,
+		updated_at
+	)
+	VALUES ($1, $2, NOW(), NOW())
+	ON CONFLICT (document_code) DO UPDATE SET
+		metadata = EXCLUDED.metadata,
+		updated_at = NOW()
+	RETURNING id
+`
+
+// AddDocument inserts or updates a document record by document_code and returns its ID.
+func (r *KnowledgeRepository) AddDocument(
+	ctx context.Context,
+	documentCode string,
+	documentMetadata map[string]any,
+) (int64, error) {
+	code := strings.TrimSpace(documentCode)
+	if code == "" {
+		return 0, fmt.Errorf("document_code is required")
+	}
+
+	docMetadataJSON, err := marshalMetadata(documentMetadata)
+	if err != nil {
+		return 0, fmt.Errorf("marshal document metadata: %w", err)
+	}
+
+	var documentID int64
+	if err := r.pool.QueryRow(ctx, upsertDocumentQuery, code, docMetadataJSON).Scan(&documentID); err != nil {
+		return 0, fmt.Errorf("upsert document %q: %w", code, err)
+	}
+	slog.Info("Upserted document", "document_code", code, "document_id", documentID)
+
+	return documentID, nil
+}
+
 // ReplaceDocumentPolicies upserts the document, deletes all existing policy chunks
 // for that document, and inserts the replacement chunks in a single transaction.
 func (r *KnowledgeRepository) ReplaceDocumentPolicies(
@@ -55,21 +94,8 @@ func (r *KnowledgeRepository) ReplaceDocumentPolicies(
 		}
 	}()
 
-	const upsertDocQuery = `
-		INSERT INTO documents (
-			document_code,
-			metadata,
-			created_at,
-			updated_at
-		)
-		VALUES ($1, $2, NOW(), NOW())
-		ON CONFLICT (document_code) DO UPDATE SET
-			metadata = EXCLUDED.metadata,
-			updated_at = NOW()
-		RETURNING id
-	`
 	var documentID int64
-	if err := tx.QueryRow(ctx, upsertDocQuery, documentCode, docMetadataJSON).Scan(&documentID); err != nil {
+	if err := tx.QueryRow(ctx, upsertDocumentQuery, documentCode, docMetadataJSON).Scan(&documentID); err != nil {
 		return 0, fmt.Errorf("upsert document %q: %w", documentCode, err)
 	}
 	slog.Info("Upserted document", "document_code", documentCode, "document_id", documentID)
