@@ -22,6 +22,8 @@ func main() {
 		log.Fatalf("load configuration: %v", err)
 	}
 
+	platform.SetupLogging(cfg.LogLevel, false)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
