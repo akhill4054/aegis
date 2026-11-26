@@ -20,6 +20,7 @@ const (
 	defaultDLPMode             = "cloud"
 	defaultEmbeddingModel      = "nomic-embed-text"
 	defaultEmbeddingDimensions = 768
+	defaultPolicyMaxDistance   = 0.50
 )
 
 type Config struct {
@@ -40,6 +41,7 @@ type Config struct {
 	DLPWrappedKey       string
 	EmbeddingModel      string
 	EmbeddingDimensions int
+	PolicyMaxDistance   float64
 }
 
 func Load() (Config, error) {
@@ -125,6 +127,15 @@ func load(getenv func(string) string) (Config, error) {
 		embeddingDimensions = parsed
 	}
 
+	policyMaxDistance := defaultPolicyMaxDistance
+	if value := strings.TrimSpace(getenv("POLICY_MAX_DISTANCE")); value != "" {
+		parsed, err := strconv.ParseFloat(value, 64)
+		if err != nil || parsed < 0 {
+			return Config{}, fmt.Errorf("POLICY_MAX_DISTANCE must be a non-negative number")
+		}
+		policyMaxDistance = parsed
+	}
+
 	return Config{
 		Host:                host,
 		Port:                port,
@@ -143,6 +154,7 @@ func load(getenv func(string) string) (Config, error) {
 		DLPWrappedKey:       strings.TrimSpace(getenv("DLP_WRAPPED_KEY")),
 		EmbeddingModel:      embeddingModel,
 		EmbeddingDimensions: embeddingDimensions,
+		PolicyMaxDistance:   policyMaxDistance,
 	}, nil
 }
 
