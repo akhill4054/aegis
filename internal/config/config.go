@@ -1,15 +1,19 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/joho/godotenv"
 )
 
 const (
 	defaultHost          = "127.0.0.1"
 	defaultPort          = 8080
+	defaultAppEnv        = "local"
 	defaultLogLevel      = "INFO"
 	defaultLocalModel    = "ollama_chat/qwen3.5:9b"
 	defaultOllamaBaseURL = "http://localhost:11434"
@@ -18,6 +22,7 @@ const (
 type Config struct {
 	Host            string
 	Port            int
+	AppEnv          string
 	Project         string
 	Location        string
 	GeminiModel     string
@@ -30,6 +35,9 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Config{}, fmt.Errorf("load .env: %w", err)
+	}
 	return load(os.Getenv)
 }
 
@@ -61,9 +69,9 @@ func load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	useVertexAI, err := strconv.ParseBool(strings.TrimSpace(getenv("GOOGLE_GENAI_USE_VERTEXAI")))
-	if err != nil || !useVertexAI {
-		return Config{}, fmt.Errorf("GOOGLE_GENAI_USE_VERTEXAI must be true")
+	appEnv := strings.ToLower(strings.TrimSpace(getenv("APP_ENV")))
+	if appEnv == "" {
+		appEnv = defaultAppEnv
 	}
 
 	logLevel := strings.ToUpper(strings.TrimSpace(getenv("LOG_LEVEL")))
@@ -93,6 +101,7 @@ func load(getenv func(string) string) (Config, error) {
 	return Config{
 		Host:            host,
 		Port:            port,
+		AppEnv:          appEnv,
 		Project:         project,
 		Location:        location,
 		GeminiModel:     model,
