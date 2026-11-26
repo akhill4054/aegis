@@ -5,7 +5,7 @@ install:
 	go mod download
 
 adk:
-	@echo "ADK web launcher is not configured for this Go project yet. Use 'make run' to start the server."
+	go run ./cmd/adk web api webui
 
 run:
 	go run ./cmd/server
