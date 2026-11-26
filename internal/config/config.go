@@ -11,27 +11,35 @@ import (
 )
 
 const (
-	defaultHost          = "127.0.0.1"
-	defaultPort          = 8080
-	defaultAppEnv        = "local"
-	defaultLogLevel      = "INFO"
-	defaultLocalModel    = "ollama_chat/qwen3.5:9b"
-	defaultOllamaBaseURL = "http://localhost:11434"
+	defaultHost                = "127.0.0.1"
+	defaultPort                = 8080
+	defaultAppEnv              = "local"
+	defaultLogLevel            = "INFO"
+	defaultLocalModel          = "ollama_chat/qwen3.5:9b"
+	defaultOllamaBaseURL       = "http://localhost:11434"
+	defaultDLPMode             = "cloud"
+	defaultEmbeddingModel      = "nomic-embed-text"
+	defaultEmbeddingDimensions = 768
 )
 
 type Config struct {
-	Host            string
-	Port            int
-	AppEnv          string
-	Project         string
-	Location        string
-	GeminiModel     string
-	DatabaseURL     string
-	LogLevel        string
-	UseLocalModel   bool
-	LocalModel      string
-	OllamaBaseURL   string
-	LocalModelThink bool
+	Host                string
+	Port                int
+	AppEnv              string
+	Project             string
+	Location            string
+	GeminiModel         string
+	DatabaseURL         string
+	LogLevel            string
+	UseLocalModel       bool
+	LocalModel          string
+	OllamaBaseURL       string
+	LocalModelThink     bool
+	DLPMode             string
+	DLPKeyName          string
+	DLPWrappedKey       string
+	EmbeddingModel      string
+	EmbeddingDimensions int
 }
 
 func Load() (Config, error) {
@@ -98,19 +106,43 @@ func load(getenv func(string) string) (Config, error) {
 		localModelThink = strings.EqualFold(thinkValue, "true")
 	}
 
+	dlpMode := strings.ToLower(strings.TrimSpace(getenv("DLP_MODE")))
+	if dlpMode == "" {
+		dlpMode = defaultDLPMode
+	}
+
+	embeddingModel := strings.TrimSpace(getenv("EMBEDDING_MODEL"))
+	if embeddingModel == "" {
+		embeddingModel = defaultEmbeddingModel
+	}
+
+	embeddingDimensions := defaultEmbeddingDimensions
+	if value := strings.TrimSpace(getenv("EMBEDDING_DIMENSIONS")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return Config{}, fmt.Errorf("EMBEDDING_DIMENSIONS must be a positive integer")
+		}
+		embeddingDimensions = parsed
+	}
+
 	return Config{
-		Host:            host,
-		Port:            port,
-		AppEnv:          appEnv,
-		Project:         project,
-		Location:        location,
-		GeminiModel:     model,
-		DatabaseURL:     strings.TrimSpace(getenv("DATABASE_URL")),
-		LogLevel:        logLevel,
-		UseLocalModel:   useLocalModel,
-		LocalModel:      localModel,
-		OllamaBaseURL:   ollamaBaseURL,
-		LocalModelThink: localModelThink,
+		Host:                host,
+		Port:                port,
+		AppEnv:              appEnv,
+		Project:             project,
+		Location:            location,
+		GeminiModel:         model,
+		DatabaseURL:         strings.TrimSpace(getenv("DATABASE_URL")),
+		LogLevel:            logLevel,
+		UseLocalModel:       useLocalModel,
+		LocalModel:          localModel,
+		OllamaBaseURL:       ollamaBaseURL,
+		LocalModelThink:     localModelThink,
+		DLPMode:             dlpMode,
+		DLPKeyName:          strings.TrimSpace(getenv("DLP_KEY_NAME")),
+		DLPWrappedKey:       strings.TrimSpace(getenv("DLP_WRAPPED_KEY")),
+		EmbeddingModel:      embeddingModel,
+		EmbeddingDimensions: embeddingDimensions,
 	}, nil
 }
 
