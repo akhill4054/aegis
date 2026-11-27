@@ -8,7 +8,6 @@ import (
 	"syscall"
 
 	"github.com/gin-gonic/gin"
-	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
 
 	"aegis/internal/agent"
@@ -71,8 +70,13 @@ func main() {
 		log.Fatalf("initialize Firebase auth: %v", err)
 	}
 
+	sessionService, err := database.NewSessionService(pool)
+	if err != nil {
+		log.Fatalf("initialize session service: %v", err)
+	}
+
 	auditService := audit.NewService(repository.NewAuditRepository(pool))
-	chatService, err := chat.NewChatService(rootAgent, session.InMemoryService(), piiService, auditService)
+	chatService, err := chat.NewChatService(rootAgent, sessionService, piiService, auditService)
 	if err != nil {
 		log.Fatalf("initialize chat service: %v", err)
 	}
