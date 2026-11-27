@@ -11,10 +11,16 @@ import (
 	"google.golang.org/adk/v2/cmd/launcher/web"
 	"google.golang.org/adk/v2/cmd/launcher/web/api"
 	"google.golang.org/adk/v2/cmd/launcher/web/webui"
+	"google.golang.org/adk/v2/tool"
 
 	aegisagent "aegis/internal/agent"
+	"aegis/internal/agent/tools"
 	"aegis/internal/config"
+	"aegis/internal/domain/repository"
 	"aegis/internal/platform"
+	"aegis/internal/platform/database"
+	"aegis/internal/search"
+	"aegis/internal/security/pii"
 )
 
 func main() {
@@ -26,7 +32,32 @@ func main() {
 	platform.SetupLogging(cfg.LogLevel, false)
 
 	ctx := context.Background()
-	rootAgent, err := aegisagent.Initialize(ctx, cfg)
+
+	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("connect database: %v", err)
+	}
+	defer pool.Close()
+
+	piiService, err := pii.NewPIIService(ctx, cfg)
+	if err != nil {
+		log.Fatalf("initialize PII service: %v", err)
+	}
+	defer piiService.Close()
+
+	embedder := search.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+	knowledgeService := search.NewKnowledgeService(
+		repository.NewKnowledgeRepository(pool),
+		piiService,
+		embedder,
+		cfg.PolicyMaxDistance,
+	)
+	policySearchTool, err := tools.NewPolicySearchTool(knowledgeService)
+	if err != nil {
+		log.Fatalf("initialize policy search tool: %v", err)
+	}
+
+	rootAgent, err := aegisagent.Initialize(ctx, cfg, []tool.Tool{policySearchTool})
 	if err != nil {
 		log.Fatalf("initialize agent: %v", err)
 	}
