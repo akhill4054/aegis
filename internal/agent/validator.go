@@ -32,12 +32,7 @@ REJECTED: <specific issues and correction guidance>
 `
 
 // NewValidatorAgent creates the independent policy compliance validator agent.
-func NewValidatorAgent(llm model.LLM, searchPolicies tool.Tool) (agent.Agent, error) {
-	var tools []tool.Tool
-	if searchPolicies != nil {
-		tools = append(tools, searchPolicies)
-	}
-
+func NewValidatorAgent(llm model.LLM, tools []tool.Tool) (agent.Agent, error) {
 	return llmagent.New(llmagent.Config{
 		Name:                 "validator_agent",
 		Model:                llm,

@@ -22,12 +22,7 @@ If feedback is provided, correct the answer accordingly.
 `
 
 // NewOrchestratorAgent creates the primary answer-generation agent.
-func NewOrchestratorAgent(llm model.LLM, searchPolicies tool.Tool) (agent.Agent, error) {
-	var tools []tool.Tool
-	if searchPolicies != nil {
-		tools = append(tools, searchPolicies)
-	}
-
+func NewOrchestratorAgent(llm model.LLM, tools []tool.Tool) (agent.Agent, error) {
 	return llmagent.New(llmagent.Config{
 		Name:                 "orchestrator",
 		Model:                llm,
