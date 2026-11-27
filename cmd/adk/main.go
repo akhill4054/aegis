@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"google.golang.org/adk/v2/agent"
+	"google.golang.org/adk/v2/artifact"
 	"google.golang.org/adk/v2/cmd/launcher"
 	"google.golang.org/adk/v2/cmd/launcher/universal"
 	"google.golang.org/adk/v2/cmd/launcher/web"
@@ -62,8 +63,15 @@ func main() {
 		log.Fatalf("initialize agent: %v", err)
 	}
 
+	sessionService, err := database.NewSessionService(pool)
+	if err != nil {
+		log.Fatalf("initialize session service: %v", err)
+	}
+
 	adkConfig := &launcher.Config{
-		AgentLoader: agent.NewSingleLoader(rootAgent),
+		AgentLoader:     agent.NewSingleLoader(rootAgent),
+		SessionService:  sessionService,
+		ArtifactService: artifact.InMemoryService(),
 	}
 
 	args := os.Args[1:]
