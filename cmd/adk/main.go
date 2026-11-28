@@ -17,10 +17,10 @@ import (
 	aegisagent "aegis/internal/agent"
 	"aegis/internal/agent/tools"
 	"aegis/internal/config"
-	"aegis/internal/domain/repository"
 	"aegis/internal/platform"
 	"aegis/internal/platform/database"
 	"aegis/internal/search"
+	"aegis/internal/search/repository"
 	"aegis/internal/security/pii"
 )
 

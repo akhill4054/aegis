@@ -9,7 +9,7 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"aegis/internal/domain/models"
+	"aegis/internal/search/models"
 )
 
 const (

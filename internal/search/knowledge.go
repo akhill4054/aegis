@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"aegis/internal/domain/models"
+	"aegis/internal/search/models"
 )
 
 const (

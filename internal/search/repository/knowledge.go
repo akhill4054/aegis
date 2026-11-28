@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"aegis/internal/domain/models"
+	"aegis/internal/search/models"
 )
 
 // KnowledgeRepository manages PostgreSQL/pgvector persistence for documents and policy chunks.
