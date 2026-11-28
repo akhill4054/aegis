@@ -12,16 +12,17 @@ import (
 
 	"aegis/internal/agent"
 	"aegis/internal/agent/tools"
-	"aegis/internal/api/dependencies"
 	"aegis/internal/api/routes"
+	"aegis/internal/audit"
+	auditrepo "aegis/internal/audit/repository"
+	"aegis/internal/auth"
 	"aegis/internal/chat"
 	"aegis/internal/config"
-	"aegis/internal/domain/repository"
 	"aegis/internal/middleware"
 	"aegis/internal/platform"
-	"aegis/internal/platform/audit"
 	"aegis/internal/platform/database"
 	"aegis/internal/search"
+	searchrepo "aegis/internal/search/repository"
 	"aegis/internal/security/pii"
 )
 
@@ -53,7 +54,7 @@ func main() {
 		log.Fatalf("initialize embedder: %v", err)
 	}
 	knowledgeService := search.NewKnowledgeService(
-		repository.NewKnowledgeRepository(pool),
+		searchrepo.NewKnowledgeRepository(pool),
 		piiService,
 		embedder,
 		cfg.PolicyMaxDistance,
@@ -68,7 +69,7 @@ func main() {
 		log.Fatalf("initialize agent: %v", err)
 	}
 
-	authClient, err := dependencies.NewFirebaseAuthClient(ctx, cfg.Project)
+	authClient, err := auth.NewFirebaseAuthClient(ctx, cfg.Project)
 	if err != nil {
 		log.Fatalf("initialize Firebase auth: %v", err)
 	}
@@ -78,7 +79,7 @@ func main() {
 		log.Fatalf("initialize session service: %v", err)
 	}
 
-	auditService := audit.NewService(repository.NewAuditRepository(pool))
+	auditService := audit.NewService(auditrepo.NewAuditRepository(pool))
 	chatService, err := chat.NewChatService(rootAgent, sessionService, piiService, auditService)
 	if err != nil {
 		log.Fatalf("initialize chat service: %v", err)
@@ -86,7 +87,7 @@ func main() {
 
 	router := gin.New()
 	middleware.Register(router)
-	routes.Register(router, dependencies.RequireAuth(authClient), chatService)
+	routes.Register(router, auth.RequireAuth(authClient), chatService)
 
 	if err := platform.Run(ctx, cfg.Address(), router); err != nil {
 		log.Fatalf("run server: %v", err)

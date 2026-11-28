@@ -10,10 +10,10 @@ import (
 	"github.com/google/uuid"
 
 	"aegis/internal/api"
-	"aegis/internal/api/dependencies"
 	"aegis/internal/api/schemas"
+	"aegis/internal/audit"
+	"aegis/internal/auth"
 	"aegis/internal/chat"
-	"aegis/internal/platform/audit"
 )
 
 // ChatHandler serves authenticated chat and feedback endpoints.
@@ -35,7 +35,7 @@ func RegisterChatRoutes(group *gin.RouterGroup, chatService *chat.ChatService) {
 
 // Chat handles POST /chat for both JSON and SSE streaming responses.
 func (h *ChatHandler) Chat(c *gin.Context) {
-	userID, ok := dependencies.CurrentUserID(c)
+	userID, ok := auth.CurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"detail": "Authentication required"})
 		return
@@ -132,7 +132,7 @@ func (h *ChatHandler) handleStream(c *gin.Context, userID, sessionID, message st
 
 // SubmitFeedback handles PUT /chat/:interaction_id/feedback.
 func (h *ChatHandler) SubmitFeedback(c *gin.Context) {
-	userID, ok := dependencies.CurrentUserID(c)
+	userID, ok := auth.CurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"detail": "Authentication required"})
 		return
