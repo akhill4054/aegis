@@ -11,8 +11,6 @@ import (
 )
 
 const (
-	defaultOllamaBaseURL       = "http://localhost:11434"
-	defaultEmbeddingModel      = "nomic-embed-text"
 	defaultEmbeddingDimensions = 768
 	singleEmbedTimeout         = 60 * time.Second
 	batchEmbedTimeout          = 120 * time.Second
@@ -27,14 +25,14 @@ type Embedder struct {
 }
 
 // NewEmbedder creates an Embedder configured with the given Ollama base URL, model, and vector dimensions.
-func NewEmbedder(baseURL, model string, dimensions int) *Embedder {
+func NewEmbedder(baseURL, model string, dimensions int) (*Embedder, error) {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
-		base = defaultOllamaBaseURL
+		return nil, fmt.Errorf("OLLAMA_BASE_URL is required")
 	}
 	model = strings.TrimSpace(model)
 	if model == "" {
-		model = defaultEmbeddingModel
+		return nil, fmt.Errorf("EMBEDDING_MODEL is required")
 	}
 	if dimensions <= 0 {
 		dimensions = defaultEmbeddingDimensions
@@ -45,7 +43,7 @@ func NewEmbedder(baseURL, model string, dimensions int) *Embedder {
 		model:      model,
 		dimensions: dimensions,
 		client:     &http.Client{},
-	}
+	}, nil
 }
 
 type embedRequest struct {

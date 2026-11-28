@@ -16,9 +16,8 @@ const (
 	defaultAppEnv              = "local"
 	defaultLogLevel            = "INFO"
 	defaultLocalModel          = "ollama_chat/qwen3.5:9b"
-	defaultOllamaBaseURL       = "http://localhost:11434"
 	defaultDLPMode             = "cloud"
-	defaultEmbeddingModel      = "nomic-embed-text"
+	defaultEmbeddingProvider   = "ollama"
 	defaultEmbeddingDimensions = 768
 	defaultPolicyMaxDistance   = 0.50
 )
@@ -39,6 +38,7 @@ type Config struct {
 	DLPMode             string
 	DLPKeyName          string
 	DLPWrappedKey       string
+	EmbeddingProvider   string
 	EmbeddingModel      string
 	EmbeddingDimensions int
 	PolicyMaxDistance   float64
@@ -94,9 +94,9 @@ func load(getenv func(string) string) (Config, error) {
 	if localModel == "" {
 		localModel = defaultLocalModel
 	}
-	ollamaBaseURL := strings.TrimSpace(getenv("OLLAMA_BASE_URL"))
-	if ollamaBaseURL == "" {
-		ollamaBaseURL = defaultOllamaBaseURL
+	ollamaBaseURL, err := required(getenv, "OLLAMA_BASE_URL")
+	if err != nil {
+		return Config{}, err
 	}
 
 	var localModelThink bool
@@ -113,9 +113,17 @@ func load(getenv func(string) string) (Config, error) {
 		dlpMode = defaultDLPMode
 	}
 
-	embeddingModel := strings.TrimSpace(getenv("EMBEDDING_MODEL"))
-	if embeddingModel == "" {
-		embeddingModel = defaultEmbeddingModel
+	embeddingProvider := strings.ToLower(strings.TrimSpace(getenv("EMBEDDING_PROVIDER")))
+	if embeddingProvider == "" {
+		embeddingProvider = defaultEmbeddingProvider
+	}
+	if embeddingProvider != "ollama" {
+		return Config{}, fmt.Errorf("unsupported EMBEDDING_PROVIDER %q (only \"ollama\" is supported)", embeddingProvider)
+	}
+
+	embeddingModel, err := required(getenv, "EMBEDDING_MODEL")
+	if err != nil {
+		return Config{}, err
 	}
 
 	embeddingDimensions := defaultEmbeddingDimensions
@@ -152,6 +160,7 @@ func load(getenv func(string) string) (Config, error) {
 		DLPMode:             dlpMode,
 		DLPKeyName:          strings.TrimSpace(getenv("DLP_KEY_NAME")),
 		DLPWrappedKey:       strings.TrimSpace(getenv("DLP_WRAPPED_KEY")),
+		EmbeddingProvider:   embeddingProvider,
 		EmbeddingModel:      embeddingModel,
 		EmbeddingDimensions: embeddingDimensions,
 		PolicyMaxDistance:   policyMaxDistance,
