@@ -14,7 +14,7 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"aegis/internal/platform/audit"
+	"aegis/internal/audit"
 )
 
 const AppName = "aegis"

@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"aegis/internal/domain/models"
+	"aegis/internal/audit/models"
 )
 
 var (

@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"aegis/internal/domain/models"
-	"aegis/internal/domain/repository"
+	"aegis/internal/audit/models"
+	"aegis/internal/audit/repository"
 )
 
 const MaxFeedbackCommentLength = 1000
