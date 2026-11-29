@@ -14,7 +14,7 @@ import (
 
 const (
 	PolicySearchToolName = "search_policies"
-	defaultPolicyTopK    = 3
+	defaultPolicyTopK    = 5
 )
 
 // PolicySearcher performs semantic search over indexed banking policy chunks.
@@ -29,10 +29,25 @@ type SearchPoliciesArgs struct {
 	DocumentID   *int64  `json:"document_id,omitempty" jsonschema:"Optional document ID filter."`
 }
 
+// PolicySearchMetadata contains the minimal chunk metadata exposed to agents.
+type PolicySearchMetadata struct {
+	Headings any `json:"headings,omitempty"`
+	Page     any `json:"page,omitempty"`
+	Title    any `json:"title,omitempty"`
+}
+
+// PolicySearchResult defines the minimal policy search result returned by the search_policies tool.
+type PolicySearchResult struct {
+	Content      string               `json:"content"`
+	Distance     float64              `json:"distance"`
+	DocumentCode string               `json:"document_code"`
+	Metadata     PolicySearchMetadata `json:"metadata"`
+}
+
 // SearchPoliciesOutput defines the structured output returned by the search_policies tool.
 type SearchPoliciesOutput struct {
-	Results []models.PolicySearchResult `json:"results"`
-	Count   int                         `json:"count"`
+	Results []PolicySearchResult `json:"results"`
+	Count   int                  `json:"count"`
 }
 
 // NewPolicySearchTool wraps searcher as an ADK function tool named "search_policies".
@@ -44,7 +59,7 @@ func NewPolicySearchTool(searcher PolicySearcher) (tool.Tool, error) {
 	return functiontool.New(
 		functiontool.Config{
 			Name:        PolicySearchToolName,
-			Description: "Search authoritative banking policies using semantic similarity. Optional document_code and document_id filters can be supplied independently. Each result includes matched chunk content, chunk metadata, and parent document metadata.",
+			Description: "Search authoritative banking policies using semantic similarity. Optional document_code and document_id filters can be supplied independently. Each result includes content, distance, document_code, and minimal metadata (headings, page, title).",
 		},
 		func(ctx agent.Context, args SearchPoliciesArgs) (SearchPoliciesOutput, error) {
 			var docCode string
@@ -69,9 +84,23 @@ func NewPolicySearchTool(searcher PolicySearcher) (tool.Tool, error) {
 				return SearchPoliciesOutput{}, fmt.Errorf("search policies: %w", err)
 			}
 
+			minimal := make([]PolicySearchResult, len(results))
+			for i, res := range results {
+				minimal[i] = PolicySearchResult{
+					Content:      res.Content,
+					Distance:     res.Distance,
+					DocumentCode: res.DocumentCode,
+					Metadata: PolicySearchMetadata{
+						Headings: res.Metadata["headings"],
+						Page:     res.Metadata["page"],
+						Title:    res.Metadata["title"],
+					},
+				}
+			}
+
 			return SearchPoliciesOutput{
-				Results: results,
-				Count:   len(results),
+				Results: minimal,
+				Count:   len(minimal),
 			}, nil
 		},
 	)
