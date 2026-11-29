@@ -8,79 +8,34 @@ import (
 	"syscall"
 
 	"github.com/gin-gonic/gin"
-	"google.golang.org/adk/v2/tool"
 
-	"aegis/internal/agent"
-	"aegis/internal/agent/tools"
 	"aegis/internal/api/routes"
+	"aegis/internal/app"
 	"aegis/internal/audit"
 	auditrepo "aegis/internal/audit/repository"
 	"aegis/internal/auth"
 	"aegis/internal/chat"
-	"aegis/internal/config"
 	"aegis/internal/middleware"
 	"aegis/internal/platform"
-	"aegis/internal/platform/database"
-	"aegis/internal/search"
-	searchrepo "aegis/internal/search/repository"
-	"aegis/internal/security/pii"
 )
 
 func main() {
-	cfg, err := config.Load()
-	if err != nil {
-		log.Fatalf("load configuration: %v", err)
-	}
-
-	platform.SetupLogging(cfg.LogLevel, false)
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	a, err := app.New(ctx)
 	if err != nil {
-		log.Fatalf("connect database: %v", err)
+		log.Fatalf("initialize app: %v", err)
 	}
-	defer pool.Close()
+	defer a.Close()
 
-	piiService, err := pii.NewPIIService(ctx, cfg)
-	if err != nil {
-		log.Fatalf("initialize PII service: %v", err)
-	}
-	defer piiService.Close()
-
-	embedder, err := search.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
-	if err != nil {
-		log.Fatalf("initialize embedder: %v", err)
-	}
-	knowledgeService := search.NewKnowledgeService(
-		searchrepo.NewKnowledgeRepository(pool),
-		piiService,
-		embedder,
-		cfg.PolicyMaxDistance,
-	)
-	policySearchTool, err := tools.NewPolicySearchTool(knowledgeService)
-	if err != nil {
-		log.Fatalf("initialize policy search tool: %v", err)
-	}
-
-	rootAgent, err := agent.Initialize(ctx, cfg, []tool.Tool{policySearchTool})
-	if err != nil {
-		log.Fatalf("initialize agent: %v", err)
-	}
-
-	authClient, err := auth.NewFirebaseAuthClient(ctx, cfg.Project)
+	authClient, err := auth.NewFirebaseAuthClient(ctx, a.Config.Project)
 	if err != nil {
 		log.Fatalf("initialize Firebase auth: %v", err)
 	}
 
-	sessionService, err := database.NewSessionService(pool)
-	if err != nil {
-		log.Fatalf("initialize session service: %v", err)
-	}
-
-	auditService := audit.NewService(auditrepo.NewAuditRepository(pool))
-	chatService, err := chat.NewChatService(rootAgent, sessionService, piiService, auditService)
+	auditService := audit.NewService(auditrepo.NewAuditRepository(a.Pool))
+	chatService, err := chat.NewChatService(a.RootAgent, a.SessionService, a.PIIService, auditService)
 	if err != nil {
 		log.Fatalf("initialize chat service: %v", err)
 	}
@@ -89,7 +44,7 @@ func main() {
 	middleware.Register(router)
 	routes.Register(router, auth.RequireAuth(authClient), chatService)
 
-	if err := platform.Run(ctx, cfg.Address(), router); err != nil {
+	if err := platform.Run(ctx, a.Config.Address(), router); err != nil {
 		log.Fatalf("run server: %v", err)
 	}
 }
