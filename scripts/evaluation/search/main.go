@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"aegis/internal/config"
+	"aegis/internal/embeddings"
 	"aegis/internal/platform"
 	"aegis/internal/platform/database"
 	"aegis/internal/search"
@@ -142,7 +143,7 @@ func run(
 	}
 	defer pool.Close()
 
-	embedder, err := search.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+	embedder, err := embeddings.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
 	if err != nil {
 		return fmt.Errorf("initialize embedder: %w", err)
 	}
