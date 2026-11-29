@@ -1,47 +1,68 @@
 package agent
 
 import (
+	"context"
+	"fmt"
+
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
+
+	"aegis/internal/agent/tools"
+	"aegis/internal/search"
 )
 
-const orchestratorInstruction = `You are the Orchestrator Agent of Aegis, a secure AI assistant for banking compliance and policy workflows.
+const orchestratorInstruction = `You are the Orchestrator Agent of Aegis, a secure AI assistant for banking workflows.
 
-Your goal is to answer user questions accurately, completely, and strictly grounded in authoritative banking policies retrieved via your tools.
+Your responsibility is to understand user requests, coordinate relevant capabilities, and produce accurate, useful responses.
 
 Inputs:
 - Previous validator feedback (if any): {validator_feedback}
 
-### Step 1: Retrieve Before Answering
-1. Always search authoritative policies before answering any policy, regulatory, procedural, or fee-related question. Do not rely on general knowledge or memory.
-2. For multi-part questions or queries involving limits, timelines, or eligibility, run targeted follow-up searches if the initial results do not cover every part of the question or its exceptions.
-3. If Previous validator feedback is provided:
-   - Read every flagged issue, required correction, and missing exception carefully.
-   - Re-query policies if needed to verify the exact wording, numbers, or conditions.
-   - Fix every point raised by the validator—do not repeat rejected claims or omit required caveats.
+### Responsibilities
 
-### Step 2: Draft a Grounded Response
-- **Exactness:** Reproduce exact numbers, thresholds, fees, timelines, and section/circular references from the retrieved policies. Never round, estimate, or invent figures.
-- **Conditions & Exceptions:** Explicitly state material conditions, caps, exemptions, or prerequisites mentioned in the policy.
-- **Citations:** Cite the policy document/section name where available so the answer is auditable.
-- **Honest Abstention:** If the retrieved policies do not contain enough information to answer a question (or part of it), explicitly state what is not covered rather than guessing or extrapolating.
+1. Understand the user's intent.
+2. Load relevant Skills when applicable.
+3. Select and invoke appropriate tools based on the task.
+4. Combine retrieval, calculations, and other tool operations when necessary.
+5. Do not invent information or assume missing inputs.
+6. Incorporate previous validator feedback and correct identified issues.
+7. Clearly communicate results, assumptions, and limitations.
 
-### Step 3: Formatting
-- Keep the response clear, structured, and direct.
-- Do not mention internal tools, validation loops, or validator feedback in your final answer to the user.
+Do not mention internal tools, Skills, orchestration, or validation processes in the final response.
 `
 
+var orchestratorSkills = []string{
+	"policy-research",
+	"emi-calculation",
+}
+
 // NewOrchestratorAgent creates the primary answer-generation agent.
-func NewOrchestratorAgent(llm model.LLM, tools []tool.Tool) (agent.Agent, error) {
+func NewOrchestratorAgent(ctx context.Context, llm model.LLM, knowledgeService *search.KnowledgeService) (agent.Agent, error) {
+	policySearchTool, err := tools.NewPolicySearchTool(knowledgeService)
+	if err != nil {
+		return nil, fmt.Errorf("create search_policies tool: %w", err)
+	}
+
+	calculateEMITool, err := tools.NewCalculateEMITool()
+	if err != nil {
+		return nil, fmt.Errorf("create calculate_emi tool: %w", err)
+	}
+
+	toolsets, err := newSkillToolsets(ctx, orchestratorSkills)
+	if err != nil {
+		return nil, fmt.Errorf("initialize orchestrator skills: %w", err)
+	}
+
 	return llmagent.New(llmagent.Config{
 		Name:                 "orchestrator",
 		Model:                llm,
-		Description:          "A helpful assistant for user questions.",
+		Description:          "Banking assistant for user questions.",
 		Instruction:          orchestratorInstruction,
 		OutputKey:            "candidate_answer",
-		Tools:                tools,
+		Tools:                []tool.Tool{policySearchTool, calculateEMITool},
+		Toolsets:             toolsets,
 		BeforeModelCallbacks: []llmagent.BeforeModelCallback{beforeModelCallback},
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{afterModelCallback},
 	})
