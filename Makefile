@@ -12,7 +12,7 @@ install:
 
 adk:
 	@command -v air >/dev/null 2>&1 || { echo "air not found; install with: go install github.com/air-verse/air@latest"; exit 1; }
-	air --build.cmd "go build -o ./tmp/adk ./cmd/adk" --build.bin "./tmp/adk" --build.args_bin "web -write-timeout 3m -read-timeout 3m api -sse-write-timeout 3m webui" $(AIR_FLAGS)
+	air --build.cmd "go build -o ./tmp/adk ./cmd/adk" --build.bin "./tmp/adk" --build.args_bin "web -write-timeout 5m -read-timeout 5m api -sse-write-timeout 5m webui" $(AIR_FLAGS)
 
 run:
 	@command -v air >/dev/null 2>&1 || { echo "air not found; install with: go install github.com/air-verse/air@latest"; exit 1; }
