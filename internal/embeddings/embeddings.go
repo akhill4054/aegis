@@ -1,4 +1,4 @@
-package search
+package embeddings
 
 import (
 	"bytes"
@@ -55,12 +55,15 @@ type embedResponse struct {
 	Embeddings [][]float64 `json:"embeddings"`
 }
 
-// EmbedText returns the embedding vector for a single text input.
+// EmbedText returns the embedding vector for a single query text input.
+// The input is normalized compatibly with document preprocessing before embedding.
 func (e *Embedder) EmbedText(ctx context.Context, text string) ([]float64, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, singleEmbedTimeout)
 	defer cancel()
 
-	embeddings, err := e.embed(reqCtx, text)
+	processed := PreprocessQuery(text)
+
+	embeddings, err := e.embed(reqCtx, processed)
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +77,7 @@ func (e *Embedder) EmbedText(ctx context.Context, text string) ([]float64, error
 }
 
 // EmbedDocuments returns embedding vectors for a batch of documents.
+// Documents are preprocessed into a new slice so caller-owned originals remain unchanged.
 func (e *Embedder) EmbedDocuments(ctx context.Context, texts []string) ([][]float64, error) {
 	if len(texts) == 0 {
 		return nil, nil
@@ -82,7 +86,9 @@ func (e *Embedder) EmbedDocuments(ctx context.Context, texts []string) ([][]floa
 	reqCtx, cancel := context.WithTimeout(ctx, batchEmbedTimeout)
 	defer cancel()
 
-	embeddings, err := e.embed(reqCtx, texts)
+	processed := PreprocessDocuments(texts)
+
+	embeddings, err := e.embed(reqCtx, processed)
 	if err != nil {
 		return nil, err
 	}
