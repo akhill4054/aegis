@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	defaultTopK     = 3
-	maxLineBytes    = 10 * 1024 * 1024
+	defaultTopK  = 3
+	maxLineBytes = 10 * 1024 * 1024
 )
 
 type datasetItem struct {

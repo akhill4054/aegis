@@ -28,22 +28,22 @@ type CalculateEMIArgs struct {
 
 // CalculateEMIOutput defines the structured output returned by the calculate_emi tool.
 type CalculateEMIOutput struct {
-	Principal            float64 `json:"principal"`
-	AnnualInterestRate   float64 `json:"annual_interest_rate"`
-	MonthlyInterestRate  float64 `json:"monthly_interest_rate"`
-	EffectiveAnnualRate  float64 `json:"effective_annual_rate"`
-	TenureMonths         int     `json:"tenure_months"`
-	RoundingDecimals     int     `json:"rounding_decimals"`
-	Method               string  `json:"method"`
-	RoundingMode         string  `json:"rounding_mode"`
-	EMI                  float64 `json:"emi"`
-	FinalEMI             float64 `json:"final_emi"`
-	TotalInterest        float64 `json:"total_interest"`
-	TotalPayment         float64 `json:"total_payment"`
-	FirstMonthInterest   float64 `json:"first_month_interest"`
-	FirstMonthPrincipal  float64 `json:"first_month_principal"`
-	ActualInstallments   int     `json:"actual_installments"`
-	ReconciliationNote   string  `json:"reconciliation_note,omitempty"`
+	Principal           float64 `json:"principal"`
+	AnnualInterestRate  float64 `json:"annual_interest_rate"`
+	MonthlyInterestRate float64 `json:"monthly_interest_rate"`
+	EffectiveAnnualRate float64 `json:"effective_annual_rate"`
+	TenureMonths        int     `json:"tenure_months"`
+	RoundingDecimals    int     `json:"rounding_decimals"`
+	Method              string  `json:"method"`
+	RoundingMode        string  `json:"rounding_mode"`
+	EMI                 float64 `json:"emi"`
+	FinalEMI            float64 `json:"final_emi"`
+	TotalInterest       float64 `json:"total_interest"`
+	TotalPayment        float64 `json:"total_payment"`
+	FirstMonthInterest  float64 `json:"first_month_interest"`
+	FirstMonthPrincipal float64 `json:"first_month_principal"`
+	ActualInstallments  int     `json:"actual_installments"`
+	ReconciliationNote  string  `json:"reconciliation_note,omitempty"`
 }
 
 // NewCalculateEMITool creates an ADK function tool named "calculate_emi" using
