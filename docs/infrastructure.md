@@ -2,9 +2,9 @@
 
 ## Terraform foundation
 
-Local application development needs no Terraform setup. The two Terraform roots
-under `infra/terraform/envs` currently declare configuration and a non-secret
-`stack` output only. The module directories reserve space for Phase 3.
+Local application development needs no Terraform setup. The roots under
+`infra/terraform/envs` now define billable cloud infrastructure. Do not apply
+them without approval. Cloud Run, Cloud SQL and networking remain pending.
 
 Use Terraform 1.6 or later in the 1.x series. Keep each root's
 `.terraform.lock.hcl` in version control. Review provider upgrades together.
@@ -122,3 +122,59 @@ Use an external HTTP probe for `GET /health` on the configured port. The route
 returns HTTP 200 once the server is listening. It checks process responsiveness
 only. Cloud Run probe configuration belongs to Phase 3. The image has no shell
 or in-container probe command.
+
+## Phase 3A — project services and identities
+
+These definitions have not been applied. Keep the deployment identity separate
+from the operator responsible for infrastructure and state. The initial operator
+needs project lookup, Service Usage and project IAM management, identity and
+custom role administration, repository and secret metadata management, plus
+permission to update IAM on the existing KMS key. Use a separately authorized
+bootstrap identity. Never give the deployer project IAM administration.
+
+### Before provisioning
+
+- Enable Service Usage and ensure project lookup is available to the bootstrap
+  identity. For dedicated projects set `manage_project_apis = true`. For a
+  shared project set it to false in both roots and centrally enable the union
+  of APIs in both `services.tf` files. Removing a managed API from the stack
+  leaves it enabled to avoid interrupting other workloads.
+- The baseline uses Artifact Registry, Cloud KMS, Resource Manager, Sensitive
+  Data Protection, IAM, Cloud Run and Secret Manager. Either Vertex selection
+  adds the Vertex AI API. Managed PostgreSQL adds SQL Admin. GitHub federation
+  adds IAM Credentials and Security Token Service.
+- Both cloud stacks assume cloud DLP. Supply the existing CryptoKey resource
+  name as `dlp_key_name`. Use distinct keys for each environment. Ensure the
+  [DLP service agent](https://docs.cloud.google.com/iam/docs/service-agents)
+  exists before binding key access. If the key is in another project, its
+  administrator must authorize the binding there. The DLP agent receives
+  decrypt access on that key only. Shared projects share a DLP service agent
+  and project-level permissions. Prefer separate projects for isolation.
+- Each stack defines single-region Secret Manager containers for `DATABASE_URL`
+  and `DLP_WRAPPED_KEY`. An authorized operator must add versions separately
+  before deployment. Keep [wrapped key material](https://docs.cloud.google.com/sensitive-data-protection/docs/create-wrapped-key)
+  and connection strings out of Terraform. The containers have a destroy
+  guard. Review retention and recovery requirements before removing the guard
+  or the resource definitions during teardown.
+
+### Access boundaries
+
+The runtime gets [DLP User](https://docs.cloud.google.com/iam/docs/roles-permissions/dlp)
+and access to its two secrets. It receives only the prediction permission for
+Vertex AI when selected and Cloud SQL Client only for managed PostgreSQL.
+Firebase remains external. The deployer can publish to the environment's
+Docker repository and act as its runtime identity. Treat deployment access as
+privileged. Cloud Run service-level deployment access follows in Phase 3C.
+Use unique commit tags for immutable images and deploy by digest.
+
+### GitHub federation
+
+Leave `github = null` until the repository and protected environments are ready.
+Then supply an object containing the numeric GitHub `owner_id` and
+`repository_id` as strings. Each stack has its own optional pool. Its
+[OIDC trust condition](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
+requires a manual dispatch from main, the matching dev or prod GitHub environment
+and the corresponding deploy-dev.yml or deploy-prod.yml workflow under
+`.github/workflows/`. Protect main and require approval for prod in GitHub.
+Only the deployment account accepts this federation. Terraform automation
+needs independent authorization in Phase 4. No JSON keys are needed.
