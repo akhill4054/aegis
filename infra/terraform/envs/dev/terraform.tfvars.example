@@ -29,3 +29,11 @@ run_subnet_cidr = "10.40.0.0/24"
 #   local_model_think       = true
 #   max_instances           = 1
 # }
+
+# Optional. In a shared project configure this in one stack only.
+# Replace the illustrative amount with an approved amount in account currency.
+# budget = {
+#   billing_account_id = "YOUR_BILLING_ACCOUNT_ID"
+#   monthly_units      = 100
+#   actual_thresholds  = [0.25, 0.5, 0.8, 1]
+# }

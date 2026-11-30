@@ -17,6 +17,7 @@ locals {
     local.use_cloud_sql ? ["sqladmin.googleapis.com"] : [],
     local.use_cloud_sql || var.existing_vpc != null ? ["compute.googleapis.com"] : [],
     local.create_network ? ["servicenetworking.googleapis.com"] : [],
+    var.budget != null ? ["billingbudgets.googleapis.com"] : [],
     var.github != null ? ["iamcredentials.googleapis.com", "sts.googleapis.com"] : [],
   ))
 }

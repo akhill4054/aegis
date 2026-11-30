@@ -1,3 +1,7 @@
+output "project_number" {
+  value = data.google_project.current.number
+}
+
 output "runtime_email" {
   value = google_service_account.runtime.email
 }
