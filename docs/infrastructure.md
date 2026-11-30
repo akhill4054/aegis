@@ -4,7 +4,7 @@
 
 Local application development needs no Terraform setup. The roots under
 `infra/terraform/envs` now define billable cloud infrastructure. Do not apply
-them without approval. Cloud Run, Cloud SQL and networking remain pending.
+them without approval. Cloud Run service wiring remains pending in Phase 3C.
 
 Use Terraform 1.6 or later in the 1.x series. Keep each root's
 `.terraform.lock.hcl` in version control. Review provider upgrades together.
@@ -178,3 +178,91 @@ and the corresponding deploy-dev.yml or deploy-prod.yml workflow under
 `.github/workflows/`. Protect main and require approval for prod in GitHub.
 Only the deployment account accepts this federation. Terraform automation
 needs independent authorization in Phase 4. No JSON keys are needed.
+
+## Phase 3B — PostgreSQL and private networking
+
+| Database | Existing VPC | Managed resources |
+| --- | --- | --- |
+| custom | omitted | No database or network resources |
+| custom | supplied | No database or network resources. Subnet IDs passed to Phase 3C |
+| cloud_sql | omitted | Dedicated VPC, regional subnet, private services access, instance and database |
+| cloud_sql | supplied | Instance and database on a preconfigured network |
+
+Local development needs only the application's existing PostgreSQL configuration.
+Dev defaults to custom in the example. Select the provider independently in each
+stack. Changing away from managed SQL removes resources from the desired state.
+Back up and migrate data before changing providers or replacing a network.
+
+### Networking
+
+A new network uses a configurable Cloud Run subnet (dev 10.40.0.0/24, prod
+10.41.0.0/24) and a separate automatically allocated /24 for private services
+access in one region. Check address space against planned routes before use.
+The stack adds Compute Engine API for VPC use and Service Networking API when
+creating the private connection. The bootstrap operator needs network, range,
+peering and Cloud SQL administration permissions where applicable.
+
+For an existing network set `existing_vpc` to the network and subnet names
+in the same project. Verify regional subnet capacity, DNS, firewall rules and
+routes to any private custom endpoints. For managed SQL, the network owner
+must already have configured private services access with available address
+space and enabled Service Networking. Terraform does not modify that peering.
+Use this option if a private Ollama host is already reachable on that network.
+A newly created VPC does not provide a route to a developer machine.
+
+Phase 3C must attach [Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc)
+when the vpc output is present. Use private range routing for internal endpoints.
+No paid connector or NAT gateway is defined. Public endpoints requiring a fixed
+egress IP need a separate design.
+
+### Connections
+
+- **Custom PostgreSQL** — supply a complete PostgreSQL URI as DATABASE_URL
+  outside Terraform. Use verified TLS for remote connections, including
+  `sslmode=verify-full`, matching DNS and a trusted CA. The application's
+  key-value converter drops TLS query parameters. A local database must be
+  reachable from the runtime network.
+- **Cloud SQL** — PostgreSQL 16 Enterprise uses private IP only and requires
+  a connector. Phase 3C must run a pinned [Cloud SQL Auth Proxy v2](https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy)
+  sidecar with `--private-ip`, the cloud_sql connection name and a loopback
+  listener on 127.0.0.1 port 5432. Wait for proxy readiness before starting
+  Aegis because it pings PostgreSQL immediately. Allow outbound API access on
+  TCP 443 and private database connectivity on TCP 3307. The existing runtime
+  identity has Cloud SQL Client. The proxy handles encrypted transport to SQL.
+  Point the pgx URI at the loopback listener and database aegis. Use
+  `sslmode=disable` only for that local proxy hop. The proxy still requires a
+  database login. Administrators also need a connector with private reachability.
+
+### Database bootstrap
+
+1. Have a database administrator provision credentials outside Terraform.
+   Use separate migration and application roles. Store the application URI
+   in the environment's existing DATABASE_URL secret outside Terraform.
+2. In the target database enable [pgvector](https://docs.cloud.google.com/sql/docs/postgres/extensions)
+   with `CREATE EXTENSION IF NOT EXISTS vector;` using an authorized role.
+3. On a fresh database run migrations/001_audit.sql, 002_feedback.sql and
+   003_knowledge.sql in order with stop-on-error enabled. Record completed
+   migrations externally. These scripts are not safe to replay blindly.
+4. Grant the application required schema usage, table and sequence privileges.
+   ADK automatically creates and alters its session tables at startup. Allow
+   schema creation of objects and ownership of session tables without making
+   the application a database administrator. Preserve the existing search path.
+5. Load policy data separately using the existing embedding model and 768
+   dimensions. The extension and schema alone do not populate retrieval data.
+
+### Cost and recovery
+
+Both instances are zonal and **not highly available**. Cloud SQL incurs ongoing
+compute, SSD and backup costs even if Cloud Run scales to zero. Disk automatic
+growth is enabled. The optional dev instance uses db-f1-micro and retains three
+automated backups. Production starts at db-custom-1-3840 with 14 automated
+backups and seven days of transaction logs for point-in-time recovery. Review
+capacity, regional availability, backup location and recovery requirements
+before approval.
+
+Production enables [Terraform and API deletion protection](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/sql_database_instance)
+and protects the logical database from Terraform deletion. For approved
+teardown first verify a restorable independent backup. Remove the database and
+instance guards in a separately reviewed change while the resources still exist.
+Then remove the database and instance before releasing private services access.
+Never remove externally managed networking as part of stack teardown.
