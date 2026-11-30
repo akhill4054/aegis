@@ -1,0 +1,109 @@
+name: CI
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.paths.outputs.app }}
+      infra: ${{ steps.paths.outputs.infra }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: paths
+        name: Compare the PR merge with its base
+        shell: bash
+        run: |
+          git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/paths"
+          app=false
+          infra=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .github/workflows/*) app=true; infra=true ;;
+              infra/terraform/*) infra=true ;;
+              cmd/*|internal/*|scripts/*|*.go|go.mod|go.sum|Dockerfile|.dockerignore) app=true ;;
+            esac
+          done < "$RUNNER_TEMP/paths"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "infra=$infra" >> "$GITHUB_OUTPUT"
+
+  application:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Check Go formatting
+        shell: bash
+        run: |
+          files=$(git ls-files -z '*.go' | xargs -0 -r gofmt -l)
+          if [[ -n "$files" ]]; then
+            printf 'Run gofmt on these files:\n%s\n' "$files"
+            exit 1
+          fi
+      - run: go mod download
+      - run: go vet -mod=readonly ./...
+      - run: go build -mod=readonly ./...
+      - run: docker build --platform linux/amd64 .
+
+  infrastructure:
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: "1.6.6"
+          terraform_wrapper: false
+      - run: terraform fmt -check -diff -recursive infra/terraform
+      - name: Validate both stacks without remote state
+        shell: bash
+        run: |
+          for stack in dev prod; do
+            root="infra/terraform/envs/$stack"
+            terraform -chdir="$root" init -backend=false -lockfile=readonly
+            terraform -chdir="$root" validate
+          done
+
+  required:
+    name: PR checks
+    needs: [changes, application, infrastructure]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all applicable jobs to pass
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          APP: ${{ needs.application.result }}
+          INFRA: ${{ needs.infrastructure.result }}
+          CHECK_APP: ${{ needs.changes.outputs.app }}
+          CHECK_INFRA: ${{ needs.changes.outputs.infra }}
+        run: |
+          [[ "$CHANGES" == success ]]
+          [[ "$APP" == success || ("$CHECK_APP" == false && "$APP" == skipped) ]]
+          [[ "$INFRA" == success || ("$CHECK_INFRA" == false && "$INFRA" == skipped) ]]
