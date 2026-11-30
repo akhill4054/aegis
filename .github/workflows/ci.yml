@@ -30,7 +30,7 @@ jobs:
           infra=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              .github/workflows/*) app=true; infra=true ;;
+              .github/workflows/*|.github/actions/*) app=true; infra=true ;;
               infra/terraform/*) infra=true ;;
               cmd/*|internal/*|scripts/*|*.go|go.mod|go.sum|Dockerfile|.dockerignore) app=true ;;
             esac
