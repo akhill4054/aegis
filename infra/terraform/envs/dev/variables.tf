@@ -52,3 +52,37 @@ variable "embedding_provider" {
     error_message = "Choose vertex_ai or custom."
   }
 }
+
+variable "manage_project_apis" {
+  description = "Disable when project-wide API enablement is managed externally."
+  type        = bool
+  nullable    = false
+}
+
+variable "dlp_key_name" {
+  description = "Resource name of an existing DLP wrapping key. Never supply key material."
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+$", var.dlp_key_name))
+    error_message = "Provide the full Cloud KMS CryptoKey name without a version."
+  }
+}
+
+variable "github" {
+  description = "Numeric GitHub IDs for deployment federation. Null disables federation."
+  type = object({
+    owner_id      = string
+    repository_id = string
+  })
+  default = null
+
+  validation {
+    condition = var.github == null ? true : alltrue([
+      can(regex("^[1-9][0-9]*$", var.github.owner_id)),
+      can(regex("^[1-9][0-9]*$", var.github.repository_id)),
+    ])
+    error_message = "Use numeric GitHub owner and repository IDs."
+  }
+}

@@ -4,3 +4,10 @@ region     = "us-central1"
 database_provider  = "custom"
 llm_provider       = "vertex_ai"
 embedding_provider = "custom"
+
+# Use false for both stacks if APIs are managed centrally in a shared project.
+manage_project_apis = true
+dlp_key_name        = "projects/YOUR_PROJECT_ID/locations/LOCATION/keyRings/RING/cryptoKeys/KEY"
+
+# Leave disabled until the GitHub environment and reviewers are configured.
+github = null
