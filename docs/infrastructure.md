@@ -27,9 +27,9 @@ structure only. It does not verify input values, cloud access or runtime support
 
 ```sh
 terraform fmt -check -recursive infra/terraform
-for stack in dev prod; do
-  terraform -chdir="infra/terraform/envs/$stack" init -backend=false -input=false
-  terraform -chdir="infra/terraform/envs/$stack" validate
+for root in infra/terraform/bootstrap infra/terraform/envs/dev infra/terraform/envs/prod; do
+  terraform -chdir="$root" init -backend=false -input=false
+  terraform -chdir="$root" validate
 done
 ```
 
@@ -67,9 +67,9 @@ the application stacks.
    the selected project with uniform bucket-level access and public access
    prevention enforced. Enable object versioning. Set a lifecycle policy for
    older versions consistent with the recovery window and storage budget.
-3. Restrict state and lock object access to the corresponding Terraform operators
-   and automation identity. For dedicated buckets, grant Storage Object Admin
-   at the bucket level to those identities. Keep application runtime identities
+3. Restrict state and lock object access to authorized operators. Use the
+   Phase 4B bootstrap grants for automation. Do not grant bucket-wide object
+   administration to workflow identities. Keep application runtime identities
    out of state access. Check inherited access before use.
 4. Authenticate locally using Application Default Credentials. In the chosen
    root copy `backend.hcl.example` to `backend.hcl`, supply the bucket name
@@ -177,7 +177,7 @@ requires a manual dispatch from main, the matching dev or prod GitHub environmen
 and the corresponding deploy-dev.yml or deploy-prod.yml workflow under
 `.github/workflows/`. Protect main and require approval for prod in GitHub.
 Only the deployment account accepts this federation. Terraform automation
-needs independent authorization in Phase 4. No JSON keys are needed.
+uses the independent Phase 4B trust configuration. No JSON keys are needed.
 
 ## Phase 3B — PostgreSQL and private networking
 
@@ -419,7 +419,7 @@ runs for the same pull request.
 | Changed paths | Checks |
 | --- | --- |
 | Go files, cmd, internal, scripts, go.mod, go.sum, Dockerfile or .dockerignore | Repository-wide gofmt, go vet, Go build and Linux AMD64 Docker build |
-| infra/terraform | Recursive Terraform formatting and validation of dev and prod with remote backends disabled and read-only provider locks |
+| infra/terraform | Recursive Terraform formatting and validation of bootstrap, dev and prod with remote backends disabled and read-only provider locks |
 | .github/workflows | Both jobs |
 | Documentation only outside these paths | Change detection and PR checks |
 
@@ -427,3 +427,83 @@ The workflow uses the Go version in go.mod and Terraform 1.6.6. Runners need
 network access for public dependencies and images. CI requires no cloud identity,
 application secrets or state bucket access. It does not run application tests,
 start the server, publish images, plan infrastructure or deploy changes.
+
+## Phase 4B — Terraform automation identities
+
+The [bootstrap root](../infra/terraform/bootstrap/) is managed separately by
+an authorized operator. Its backend and credentials must stay outside both
+application stacks and all GitHub jobs. Phase 4C will add the manual workflows.
+The existing application deployment pools remain independent.
+
+| GitHub environment | Workflow under .github/workflows | Service account ID |
+| --- | --- | --- |
+| terraform-plan-dev | terraform-plan.yml | aegis-dev-tf-plan |
+| terraform-apply-dev | terraform-apply.yml | aegis-dev-tf-apply |
+| terraform-plan-prod | terraform-plan.yml | aegis-prod-tf-plan |
+| terraform-apply-prod | terraform-apply.yml | aegis-prod-tf-apply |
+
+Each job gets its own [Workload Identity Federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)
+pool and GitHub provider. Trust requires the numeric owner and repository IDs,
+the matching environment and workflow path, and manual dispatch on main.
+Protect main and require review of workflow and infrastructure changes.
+Restrict the four environments to main. Configure required reviewers and
+prevent self-approval for both apply environments before enabling trust.
+OIDC checks the environment name. GitHub must enforce the actual approval.
+Each stack defaults to plan only. Set `enable_apply = true` only after
+verifying reviewer protection. Otherwise leave apply operator-only.
+
+### Operator sequence after approval
+
+1. Prepare private versioned GCS buckets with uniform bucket-level access.
+   Use a separate operator-only bootstrap bucket and the existing environment
+   state buckets. Enable IAM, IAM Service Account Credentials, Security Token
+   Service, Cloud Resource Manager and Service Usage in each target project.
+   Keep these prerequisites enabled even when application deployment
+   federation is disabled. The operator needs management access for the
+   relevant service accounts, pools, custom roles, project IAM and target
+   resource policies, including bucket IAM.
+2. Copy the bootstrap backend and variable examples to ignored backend.hcl
+   and terraform.tfvars files in that directory. Use the full set of stacks
+   on every operation. Omitting a previously managed stack requests removal
+   of its automation identities. Project IDs and regions must match the
+   application roots. Use the default workspace. The two stacks may share
+   a project, but then both jobs can read project-wide infrastructure
+   metadata. Separate projects provide stronger isolation.
+3. Use the operator identity for initial environment provisioning, including
+   creation of remote state, project policies and services. Never give CI
+   the operator's credentials. Review the bootstrap plan independently.
+   Set the readiness flags only for existing resources, then review the
+   resulting grants before enabling the workflows.
+4. Map each entry of the bootstrap output `github_environments` to variables
+   of the same names in its GitHub environment. The output contains the
+   project ID, account email, provider name, state bucket and prefix. No
+   service account key or secret payload is required. Before teardown remove
+   scoped grants while their targets still exist and keep bootstrap state
+   available until all identities have been retired.
+
+### Authorization boundaries
+
+Both jobs can refresh project infrastructure metadata, read only their
+`aegis/<env>/default.tfstate` object and manage the matching `default.tflock`.
+Only apply can write that state. [GCS listing](https://docs.cloud.google.com/storage/docs/access-control/iam)
+is bucket-wide, so object names in a shared bucket are visible to both jobs.
+Use dedicated state buckets to isolate names. Review inherited grants because
+conditional bindings cannot narrow permissions granted elsewhere.
+
+The following flags default to false. They add permissions only to apply.
+
+| Flag | Existing target and allowed operations |
+| --- | --- |
+| registry_ready | Update the environment repository and download its artifacts |
+| service_ready | Update the Cloud Run service and act as its runtime identity. Requires registry_ready |
+| cloud_sql_ready | Update the named managed SQL instance only |
+
+Treat apply as privileged. Service updates can change the running workload
+and indirectly use runtime permissions. Neither identity receives direct
+secret payload access or permission to edit its own IAM policy. Keep creation,
+deletion, IAM, API, networking, billing and other unsupported changes with
+the operator. Do not submit a mixed plan for partial automated application.
+For optional budgets or a KMS key in another project, arrange separate
+read access to the budget or key policy for refresh, or keep those stacks
+operator-managed. Verify provider permissions and state locking in dev
+before relying on this configuration for production.
