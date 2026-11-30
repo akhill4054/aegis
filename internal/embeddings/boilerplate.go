@@ -19,7 +19,8 @@ var (
 		regexp.MustCompile(`(?i)^-\s*\d+\s*-$`),
 		regexp.MustCompile(`(?i)^(?:confidential|internal use only)\s*[-–—|]?\s*page\s+\d+(?:\s*(?:of|/)\s*\d+)?$`),
 	}
-	digitRunRe = regexp.MustCompile(`\d+`)
+	digitRunRe        = regexp.MustCompile(`\d+`)
+	pageNumberTokenRe = regexp.MustCompile(`(?i)\b(?:page|pg\.?|p\.)\s*\d+(?:\s*(?:of|/)\s*\d+)?\b`)
 )
 
 func removeStandalonePageNumbersFromSlice(segments []string) []string {
@@ -171,15 +172,20 @@ func boilerplateSignature(line string) (string, bool) {
 		return "", false
 	}
 
-	// Never treat headings, clauses, bullets, or tables as removable boilerplate.
+	// Never treat headings, clauses, bullets, tables, or key-value fields as removable boilerplate.
 	if markdownHeadingRe.MatchString(trimmed) ||
 		sectionHeadingRe.MatchString(trimmed) ||
 		isListLine(trimmed) ||
-		isTableLine(trimmed) {
+		isTableLine(trimmed) ||
+		isKeyValueLine(trimmed) {
 		return "", false
 	}
 
+	// Only mask digits inside explicit page-number tokens so distinct dates,
+	// amounts, policy references, and identifiers never collide.
 	sig := strings.ToLower(collapseHorizontalWhitespace(trimmed))
-	sig = digitRunRe.ReplaceAllString(sig, "#")
+	sig = pageNumberTokenRe.ReplaceAllStringFunc(sig, func(match string) string {
+		return digitRunRe.ReplaceAllString(match, "#")
+	})
 	return sig, true
 }

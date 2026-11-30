@@ -41,6 +41,7 @@ var (
 	bulletListRe      = regexp.MustCompile(`^(?:[-*+•◦▪‣–—])\s+\S`)
 	tableDividerRe    = regexp.MustCompile(`^[\s|+:=*-]{3,}$`)
 	spaceColumnGapRe  = regexp.MustCompile(` {3,}`)
+	tabColumnGapRe    = regexp.MustCompile(`\t+`)
 	keyValueLineRe    = regexp.MustCompile(`^[A-Z][A-Za-z0-9 /&(),.-]{1,38}:\s+\S`)
 	wrappedHyphenRe   = regexp.MustCompile(`([a-z])-$`)
 	leadingLowerRe    = regexp.MustCompile(`^[a-z]`)
@@ -55,32 +56,14 @@ func PreprocessDocument(text string) string {
 		return ""
 	}
 
-	// Normalize Unicode, remove extraction artifacts, and standardize line breaks.
-	normalized := normalizeUnicodeAndArtifacts(text, true)
-
-	// If the document contains internal page breaks (form-feed converted to \f marker),
-	// strip repetitive page headers/footers across pages when reliably identifiable.
-	if strings.ContainsRune(normalized, '\f') {
-		pages := strings.Split(normalized, "\f")
-		for i, page := range pages {
-			pages[i] = normalizeWhitespace(page)
-		}
-		pages = removeRepetitiveEdgeBoilerplate(pages)
-		pages = removeStandalonePageNumbersFromSlice(pages)
-		normalized = strings.Join(pages, "\n\n")
-	} else {
-		normalized = normalizeWhitespace(normalized)
-		normalized = removeStandalonePageNumbers(normalized)
-	}
-
-	normalized = repairLineWrapping(normalized)
-	normalized = collapseExcessBlankLines(normalized)
-	return strings.TrimSpace(normalized)
+	prepared := prepareDocumentForBatch(text)
+	return finalizeDocument(prepared)
 }
 
 // PreprocessDocuments preprocesses a batch of documents/chunks into a new slice,
 // leaving the caller's slice and strings unchanged. When enough items are present,
-// repetitive edge headers and footers are removed conservatively across the batch.
+// repetitive edge headers and footers are removed conservatively across the batch
+// before line-wrap repair merges edge lines with body text.
 func PreprocessDocuments(texts []string) []string {
 	if len(texts) == 0 {
 		return nil
@@ -88,14 +71,45 @@ func PreprocessDocuments(texts []string) []string {
 
 	out := make([]string, len(texts))
 	for i, text := range texts {
-		out[i] = PreprocessDocument(text)
+		out[i] = prepareDocumentForBatch(text)
 	}
 
 	out = removeRepetitiveEdgeBoilerplate(out)
 	for i, text := range out {
-		out[i] = strings.TrimSpace(collapseExcessBlankLines(text))
+		out[i] = finalizeDocument(text)
 	}
 	return out
+}
+
+// prepareDocumentForBatch performs normalization, page-scoped boilerplate removal
+// when form-feed page boundaries exist, and standalone page-number stripping while
+// keeping original line boundaries intact for batch boilerplate detection.
+func prepareDocumentForBatch(text string) string {
+	if text == "" {
+		return ""
+	}
+
+	normalized := normalizeUnicodeAndArtifacts(text, true)
+
+	if strings.ContainsRune(normalized, '\f') {
+		pages := strings.Split(normalized, "\f")
+		for i, page := range pages {
+			pages[i] = normalizeWhitespace(page)
+		}
+		pages = removeRepetitiveEdgeBoilerplate(pages)
+		pages = removeStandalonePageNumbersFromSlice(pages)
+		return strings.Join(pages, "\n\n")
+	}
+
+	normalized = normalizeWhitespace(normalized)
+	return removeStandalonePageNumbers(normalized)
+}
+
+func finalizeDocument(s string) string {
+	s = repairLineWrapping(s)
+	s = NormalizeNumbers(s)
+	s = collapseExcessBlankLines(s)
+	return strings.TrimSpace(s)
 }
 
 // PreprocessQuery applies normalization compatible with document preprocessing
@@ -108,6 +122,7 @@ func PreprocessQuery(query string) string {
 
 	normalized := normalizeUnicodeAndArtifacts(query, false)
 	normalized = normalizeWhitespace(normalized)
+	normalized = NormalizeNumbers(normalized)
 	normalized = collapseExcessBlankLines(normalized)
 	return strings.TrimSpace(normalized)
 }
@@ -191,12 +206,13 @@ func normalizeWhitespace(s string) string {
 			continue
 		}
 
-		if isTableLine(trimmedRight) {
-			lines[i] = strings.TrimLeft(trimmedRight, " ")
+		trimmed := strings.TrimLeft(trimmedRight, " \t")
+		if isTableLine(trimmed) {
+			lines[i] = trimmed
 			continue
 		}
 
-		lines[i] = collapseHorizontalWhitespace(trimmedRight)
+		lines[i] = collapseHorizontalWhitespace(trimmed)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -337,7 +353,10 @@ func isListLine(trimmed string) bool {
 }
 
 func isTableLine(trimmed string) bool {
-	if strings.ContainsRune(trimmed, '|') || strings.ContainsRune(trimmed, '\t') {
+	if strings.ContainsRune(trimmed, '|') {
+		return true
+	}
+	if strings.ContainsRune(trimmed, '\t') && isTabTableLine(trimmed) {
 		return true
 	}
 	if tableDividerRe.MatchString(trimmed) {
@@ -345,6 +364,30 @@ func isTableLine(trimmed string) bool {
 	}
 	// Space-aligned tables typically contain at least two wide column gaps.
 	return len(spaceColumnGapRe.FindAllStringIndex(trimmed, 2)) >= 2
+}
+
+// isTabTableLine requires structural evidence before treating a tab-containing
+// line as a table row: either three or more non-empty columns, or a double-tab
+// alignment gap between non-empty fields that is not a list item, key-value
+// pair, or sentence prose.
+func isTabTableLine(trimmed string) bool {
+	parts := tabColumnGapRe.Split(trimmed, -1)
+	nonEmpty := 0
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			nonEmpty++
+		}
+	}
+	if nonEmpty >= 3 {
+		return true
+	}
+	if nonEmpty == 2 && strings.Contains(trimmed, "\t\t") &&
+		!isListLine(trimmed) &&
+		!isKeyValueLine(trimmed) &&
+		!endsSentence(trimmed) {
+		return true
+	}
+	return false
 }
 
 func isKeyValueLine(trimmed string) bool {
