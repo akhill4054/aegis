@@ -39,4 +39,5 @@ type PolicySearchResult struct {
 	Content          string
 	Metadata         map[string]any
 	Distance         float64
+	RRFScore         float64
 }

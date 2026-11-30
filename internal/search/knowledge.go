@@ -35,6 +35,7 @@ type KnowledgeRepository interface {
 	) (int64, error)
 	SearchPolicyChunks(
 		ctx context.Context,
+		query string,
 		queryEmbedding []float64,
 		maxDistance float64,
 		opts models.SearchOptions,
@@ -146,5 +147,5 @@ func (s *KnowledgeService) SearchPolicies(ctx context.Context, query string, opt
 		opts.TopK = defaultTopK
 	}
 
-	return s.repo.SearchPolicyChunks(ctx, queryEmbedding, s.maxDistance, opts)
+	return s.repo.SearchPolicyChunks(ctx, query, queryEmbedding, s.maxDistance, opts)
 }
