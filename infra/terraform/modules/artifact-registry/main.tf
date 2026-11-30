@@ -19,6 +19,26 @@ resource "google_artifact_registry_repository" "images" {
   docker_config {
     immutable_tags = true
   }
+
+  # Preview only. Review untagged digests against rollback revisions before enforcement.
+  cleanup_policy_dry_run = true
+
+  cleanup_policies {
+    id     = "stale-untagged"
+    action = "DELETE"
+    condition {
+      tag_state  = "UNTAGGED"
+      older_than = "2592000s" # 30 days
+    }
+  }
+
+  cleanup_policies {
+    id     = "keep-recent"
+    action = "KEEP"
+    most_recent_versions {
+      keep_count = 10
+    }
+  }
 }
 
 output "repository_id" {
