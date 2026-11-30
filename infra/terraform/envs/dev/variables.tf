@@ -86,3 +86,40 @@ variable "github" {
     error_message = "Use numeric GitHub owner and repository IDs."
   }
 }
+
+variable "existing_vpc" {
+  description = "Existing same-project network and regional subnet names. Managed SQL also requires existing private services access."
+  type = object({
+    network    = string
+    subnetwork = string
+  })
+  default = null
+
+  validation {
+    condition = var.existing_vpc == null ? true : alltrue([
+      for name in [var.existing_vpc.network, var.existing_vpc.subnetwork] :
+      can(regex("^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$", name))
+    ])
+    error_message = "Supply network and subnet names, not URLs."
+  }
+}
+
+variable "run_subnet_cidr" {
+  description = "Private IPv4 range for the new Cloud Run subnet. Ignored with an existing VPC."
+  type        = string
+  default     = "10.40.0.0/24"
+  nullable    = false
+
+  validation {
+    condition = try(
+      cidrhost(var.run_subnet_cidr, 0) == split("/", var.run_subnet_cidr)[0] &&
+      tonumber(split("/", var.run_subnet_cidr)[1]) <= 26 &&
+      alltrue([
+        for host in [0, -1] :
+        can(regex("^(10[.]|172[.](1[6-9]|2[0-9]|3[01])[.]|192[.]168[.])", cidrhost(var.run_subnet_cidr, host)))
+      ]),
+      false
+    )
+    error_message = "Use a network-aligned RFC 1918 IPv4 subnet of /26 or larger."
+  }
+}

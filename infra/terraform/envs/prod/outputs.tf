@@ -25,3 +25,16 @@ output "deployment" {
     secret_ids              = { for key, secret in google_secret_manager_secret.runtime : key => secret.secret_id }
   }
 }
+
+output "vpc" {
+  description = "Direct VPC egress network and subnet IDs, or null for default egress."
+  value       = local.vpc
+}
+
+output "cloud_sql" {
+  description = "Managed database identifiers for the private proxy and database bootstrap."
+  value = local.use_cloud_sql ? {
+    connection_name = module.cloud_sql[0].connection_name
+    database_name   = module.cloud_sql[0].database_name
+  } : null
+}

@@ -11,3 +11,8 @@ dlp_key_name        = "projects/YOUR_PROJECT_ID/locations/LOCATION/keyRings/RING
 
 # Leave disabled until the GitHub environment and reviewers are configured.
 github = null
+
+# Set existing_vpc for private custom endpoints or a preconfigured SQL network.
+# existing_vpc = { network = "app-vpc", subnetwork = "app-run" }
+# Only used when cloud_sql creates a new network.
+run_subnet_cidr = "10.41.0.0/24"
