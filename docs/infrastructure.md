@@ -333,3 +333,77 @@ Keep server first and update the bootstrap digest before any service recreation.
 Rollback can route traffic to a known good revision while its secrets and
 database schema remain compatible. Review traffic settings before the next
 infrastructure change. No deployment workflow is enabled by this phase.
+
+## Phase 3D — cost controls
+
+### Monthly alerts
+
+Budgets are off until an operator sets the optional `budget` object shown in
+each stack's terraform.tfvars.example. Use the billing account ID attached to
+the project and an approved positive whole amount in that account's currency.
+The example value is illustrative. The ID and budget settings enter Terraform
+state. No billing credentials belong in these inputs.
+
+- **Two projects** — configure one budget per project with independent amounts.
+- **Shared project** — choose one stack to own the combined budget. Leave the
+  other unset. A project filter covers both environments, unrelated workloads
+  in that project and unlabelled charges such as model calls. It excludes
+  services billed to other projects. Keep the owning stack until alerts are
+  no longer needed or transfer ownership before teardown.
+- Enable `billingbudgets.googleapis.com` in the API consumer project if APIs
+  are managed centrally. The Terraform operator needs permission to manage
+  budgets on the billing account and use the API. Neither the server nor the
+  image deployment identity receives billing access.
+
+The calendar-month budget tracks spending before credits. The default actual
+alerts are 25%, 50%, 80% and 100%. Custom fractions must include 1. A separate
+forecast alert triggers at 100%. Email goes to the default billing account
+recipients and project owners. Verify recipient coverage before deployment.
+[Budget notifications](https://docs.cloud.google.com/billing/docs/how-to/budgets)
+can lag usage and do not stop requests or impose a spending cap.
+
+At an unexpected alert, review billing by project, service and SKU. Pause
+optional evaluations, ingestion and model traffic at their source. Check for
+retries, long prompts, large retrieved contexts and repeated agent calls.
+Review production impact before interrupting live traffic. Cloud Run scaling
+limits cannot constrain token consumption or local clients using Vertex AI.
+
+### Monthly planning examples
+
+Illustrative USD list prices in us-central1 for 730 hours. Recheck the linked
+rates and billing currency before provisioning. These estimates omit discounts,
+taxes and free tiers unless stated. They are component estimates, not a quote.
+
+| Component | Assumption | Estimated monthly cost |
+| --- | --- | ---: |
+| Custom PostgreSQL | No managed instance, external hosting priced separately | $0 Cloud SQL |
+| [Dev Cloud SQL](https://cloud.google.com/sql/pricing) | Optional db-f1-micro at $0.0105/hour plus 10 GiB SSD | $9.37 |
+| [Prod Cloud SQL](https://cloud.google.com/sql/pricing) | Zonal Enterprise, 1 vCPU at $0.0413/hour, 3.75 GiB at $0.007/GiB-hour and 10 GiB SSD | $51.01 |
+| [Cloud Run](https://cloud.google.com/run/pricing) | 10 active instance-hours of request-based CPU and memory, server alone | $0.91 |
+| Cloud Run with SQL proxy | Same 10 active instance-hours, both containers combined | $1.80 |
+| [Artifact Registry](https://cloud.google.com/artifact-registry/pricing) | 5 GiB-month of billable storage at about $0.10/GiB-month | $0.50 |
+| [Vertex AI](https://cloud.google.com/model-garden/pricing) | Gemini 2.5 Flash, 10M uncached text input tokens at $0.30/M and 2M output tokens including reasoning at $2.50/M | $8.00 |
+
+Under these sample workloads, dev with custom PostgreSQL totals about $9.41
+and prod with managed SQL about $61.31 for the listed components. Each assumes
+its own 5 GiB of billable images and the same model usage. Sum tokens across
+every agent call, including retries. A single chat can make several calls.
+
+Both stacks allow zero idle Cloud Run instances. The default service maximum
+is one in dev and three in prod. SQL continues billing while idle. The SSD
+assumption uses about $0.17/GiB-month and storage may grow automatically.
+Add actual backup and recovery storage, requests, networking, logs, DLP, KMS,
+Secret Manager, state storage and any external hosting separately. Local
+Ollama avoids Vertex inference charges only when no calls reach Vertex AI.
+
+### Image retention
+
+[Artifact Registry cleanup](https://docs.cloud.google.com/artifact-registry/docs/repositories/cleanup-policy)
+is configured in preview mode only. The policy selects untagged images older
+than 30 days and protects the ten newest versions per package. It deletes
+nothing in preview mode. Immutable tagged releases continue to accumulate.
+Publish release candidates selectively and monitor total repository storage.
+
+Before any separate approval to enforce cleanup, review dry-run audit logs
+against active revisions, rollback digests and the bootstrap image. Preserve
+required images regardless of age. Keep immutable release tags enabled.
