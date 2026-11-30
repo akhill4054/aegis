@@ -1,0 +1,81 @@
+name: Terraform plan
+run-name: Plan ${{ inputs.stack }} infrastructure
+on:
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: Target environment
+        type: choice
+        options: [dev, prod]
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-${{ inputs.stack }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: terraform-plan-${{ inputs.stack }}
+    env:
+      STACK: ${{ inputs.stack }}
+      OPERATION: plan
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      PREFIX: ${{ vars.TF_STATE_PREFIX }}
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/terraform
+        with:
+          provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - name: Plan using non-secret environment inputs
+        shell: bash
+        env:
+          CONFIG: ${{ vars.TF_VARS_JSON }}
+        run: |
+          umask 077
+          jq -e --arg project "$PROJECT" 'type == "object" and .project_id == $project' \
+            <<< "$CONFIG" > /dev/null
+          printf '%s' "$CONFIG" > "$RUNNER_TEMP/stack.tfvars.json"
+          cd "infra/terraform/envs/$STACK"
+          terraform plan -no-color -input=false -lock-timeout=2m \
+            -var-file="$RUNNER_TEMP/stack.tfvars.json" -out="$RUNNER_TEMP/plan.tfplan" \
+            > "$RUNNER_TEMP/plan.log"
+      - name: Review changes and publish eligible plans privately
+        shell: bash
+        run: |
+          cd "infra/terraform/envs/$STACK"
+          plan="$RUNNER_TEMP/plan.tfplan"
+          terraform show -json "$plan" | jq -c \
+            '[.resource_changes[]? | select(.mode == "managed" and .change.actions != ["no-op"]) | {address, actions: .change.actions}]' \
+            > "$RUNNER_TEMP/changes.json"
+          {
+            echo "### $STACK plan $GITHUB_RUN_ID at $GITHUB_SHA"
+            echo '~~~'
+            jq -r '.[] | [.address, (.actions | join(","))] | @tsv' "$RUNNER_TEMP/changes.json"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if jq -e 'length == 0' "$RUNNER_TEMP/changes.json" > /dev/null; then
+            echo 'No managed resource changes to apply.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -e -f "$GITHUB_WORKSPACE/.github/actions/terraform/allowed.jq" "$RUNNER_TEMP/changes.json" > /dev/null || {
+            echo 'Operator review required. This plan contains unsupported changes.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          digest=$(sha256sum "$plan" | cut -d' ' -f1)
+          path="gs://$BUCKET/$PREFIX/plans/$PROJECT/$GITHUB_RUN_ID/$digest"
+          terraform show -no-color "$plan" > "$RUNNER_TEMP/review.txt"
+          gcloud storage cp --if-generation-match=0 "$RUNNER_TEMP/review.txt" "$path/review.txt"
+          gcloud storage cp --if-generation-match=0 "$plan" "$path/plan.tfplan"
+          printf 'Review privately at `%s/review.txt`\n\nSHA-256 `%s`\n' "$path" "$digest" >> "$GITHUB_STEP_SUMMARY"
