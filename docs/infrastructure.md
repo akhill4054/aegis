@@ -407,3 +407,23 @@ Publish release candidates selectively and monitor total repository storage.
 Before any separate approval to enforce cleanup, review dry-run audit logs
 against active revisions, rollback digests and the bootstrap image. Preserve
 required images regardless of age. Keep immutable release tags enabled.
+
+## Phase 4A — pull request CI
+
+[CI](../.github/workflows/ci.yml) runs on pull requests with read-only repository
+access. After its first run, require **PR checks** in the branch rules for main.
+This single check verifies change detection and all applicable jobs. It accepts
+skipped jobs only when their paths were unaffected. New runs cancel superseded
+runs for the same pull request.
+
+| Changed paths | Checks |
+| --- | --- |
+| Go files, cmd, internal, scripts, go.mod, go.sum, Dockerfile or .dockerignore | Repository-wide gofmt, go vet, Go build and Linux AMD64 Docker build |
+| infra/terraform | Recursive Terraform formatting and validation of dev and prod with remote backends disabled and read-only provider locks |
+| .github/workflows | Both jobs |
+| Documentation only outside these paths | Change detection and PR checks |
+
+The workflow uses the Go version in go.mod and Terraform 1.6.6. Runners need
+network access for public dependencies and images. CI requires no cloud identity,
+application secrets or state bucket access. It does not run application tests,
+start the server, publish images, plan infrastructure or deploy changes.
