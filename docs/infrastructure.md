@@ -420,7 +420,7 @@ runs for the same pull request.
 | --- | --- |
 | Go files, cmd, internal, scripts, go.mod, go.sum, Dockerfile or .dockerignore | Repository-wide gofmt, go vet, Go build and Linux AMD64 Docker build |
 | infra/terraform | Recursive Terraform formatting and validation of bootstrap, dev and prod with remote backends disabled and read-only provider locks |
-| .github/workflows | Both jobs |
+| .github/workflows or .github/actions | Both jobs |
 | Documentation only outside these paths | Change detection and PR checks |
 
 The workflow uses the Go version in go.mod and Terraform 1.6.6. Runners need
@@ -507,3 +507,64 @@ For optional budgets or a KMS key in another project, arrange separate
 read access to the budget or key policy for refresh, or keep those stacks
 operator-managed. Verify provider permissions and state locking in dev
 before relying on this configuration for production.
+
+## Phase 4C — manual Terraform changes
+
+The [plan workflow](../.github/workflows/terraform-plan.yml) and
+[apply workflow](../.github/workflows/terraform-apply.yml) accept only fresh
+manual dispatches on main. They target dev or prod, never bootstrap. No merge,
+pull request or scheduled event starts either workflow.
+
+### Before enabling
+
+1. Review the Phase 4B environment protections and bootstrap grants, including
+   the plan storage bindings in state.tf. Seed each environment's state with
+   the operator identity first. Enable only the update permissions needed.
+   Protect main and require review of workflows, local actions and Terraform.
+2. Configure the five bootstrap output variables for each GitHub environment.
+   In each plan environment add **TF_VARS_JSON**, a JSON object containing
+   the full non-secret stack configuration corresponding to its tfvars example.
+   Include the actual project ID, region, provider selections, API management
+   flag, KMS resource name and all enabled optional blocks. Omitted blocks
+   can propose removals. Supply secret version numbers only. Apply consumes
+   the saved inputs and does not read this variable again.
+3. Treat [saved plans](https://developer.hashicorp.com/terraform/cli/commands/plan)
+   and their rendered text as sensitive. The [shared action](../.github/actions/terraform/action.yml)
+   validates the account and backend identifiers, authenticates via OIDC and
+   initializes Terraform with the committed provider lock. Plans go under
+   `aegis/<stack>/plans/<project>/<run-id>/<sha256>/` in the private state bucket.
+   The planner gets create-only access there and apply gets read access.
+   Grant designated reviewers read access to the review.txt objects using
+   the environment prefix and filename suffix. Restrict other writers.
+4. Configure short retention for plan objects separately from state. Scope
+   lifecycle deletion to the exact prefixes `aegis/dev/plans/` and
+   `aegis/prod/plans/` as applicable. Include noncurrent versions and review
+   soft-delete retention. Keep state and lock files outside those rules.
+   The workflow's 24-hour eligibility window does not erase stored objects.
+
+### Review and apply
+
+1. Dispatch Terraform plan on main for one stack. The summary shows managed
+   resource addresses and actions. No managed changes produce no artifact.
+   Only in-place updates to the existing registry, Cloud Run service and
+   SQL instance can proceed. A create, replacement, deletion or other managed
+   change blocks the entire automation path. Use the operator process for
+   those changes. Check the matching readiness flags before applying.
+2. Review the private text from the plan summary. Verify the target, exact
+   changes, image, access boundaries, cost impact and database implications.
+   Never paste plans into logs or PR comments. Record the run ID and full
+   SHA-256 from the successful summary.
+3. Dispatch Terraform apply with the same stack, run ID and digest. A separate
+   human reviewer must compare the requested run and digest with the plan
+   summary before approving the matching GitHub environment. The workflow
+   checks [approval history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
+   and rejects absent or self-only approval.
+4. Apply checks repository, workflow path, event, attempt, successful conclusion,
+   commit and current main head. It rejects plans aged 24 hours or more,
+   verifies the downloaded digest, repeats the update policy and applies the
+   saved binary with state locking. Both workflows share a concurrency group
+   per stack. GitHub can replace a pending run with a newer queued run.
+5. Dispatch a fresh plan after configuration changes, stale state, expired
+   approval windows or partial failure. Do not rerun old jobs. For rollback,
+   review a corrective change and generate a new plan. Never restore an old
+   state file as a routine rollback.
