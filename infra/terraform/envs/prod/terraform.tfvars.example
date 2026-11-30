@@ -1,0 +1,6 @@
+project_id = "YOUR_PROJECT_ID"
+region     = "us-central1"
+
+database_provider  = "cloud_sql"
+llm_provider       = "vertex_ai"
+embedding_provider = "custom"
