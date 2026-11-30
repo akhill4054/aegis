@@ -1,0 +1,4 @@
+// STRICT MATCH CASES WHERE TOP-K (SIMILARITY BASED PURE VECTOR SEARCH WOULD FAIL)
+// RBI
+{"id":"RBI_KYC_MASTER-001","document_code":"RBI_KYC_MASTER","question":"Chapter III title?","expected_answer":"Customer Acceptance Policy"}
+{"id":"RBI_KYC_MASTER-002","document_code":"RBI_KYC_MASTER","question":"Customer Acceptance Policy 1st line","expected_answer":"No account is opened in anonymous or fictitious/benami name."}
