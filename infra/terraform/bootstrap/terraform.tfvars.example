@@ -1,0 +1,22 @@
+github_owner_id      = "NUMERIC_OWNER_ID"
+github_repository_id = "NUMERIC_REPOSITORY_ID"
+
+# Supply the complete set of managed environments on each bootstrap operation.
+# Inside each stack, enable apply only after GitHub approval gates are active.
+# enable_apply = true
+# Enable individual grants only after the targets exist.
+# registry_ready = true
+# service_ready = true  # requires registry_ready
+# cloud_sql_ready = true  # managed PostgreSQL only
+stacks = {
+  dev = {
+    project_id   = "YOUR_DEV_PROJECT_ID"
+    state_bucket = "YOUR_DEV_STATE_BUCKET"
+    region       = "us-central1"
+  }
+  prod = {
+    project_id   = "YOUR_PROD_PROJECT_ID"
+    state_bucket = "YOUR_PROD_STATE_BUCKET"
+    region       = "us-central1"
+  }
+}
