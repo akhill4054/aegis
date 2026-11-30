@@ -80,11 +80,10 @@ jobs:
           terraform_version: "1.6.6"
           terraform_wrapper: false
       - run: terraform fmt -check -diff -recursive infra/terraform
-      - name: Validate both stacks without remote state
+      - name: Validate bootstrap and both stacks without remote state
         shell: bash
         run: |
-          for stack in dev prod; do
-            root="infra/terraform/envs/$stack"
+          for root in infra/terraform/{bootstrap,envs/dev,envs/prod}; do
             terraform -chdir="$root" init -backend=false -lockfile=readonly
             terraform -chdir="$root" validate
           done
