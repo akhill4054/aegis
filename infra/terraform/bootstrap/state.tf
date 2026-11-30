@@ -33,3 +33,17 @@ resource "google_storage_bucket_iam_member" "write" {
     ))
   }
 }
+
+# Saved plans can contain state. Only the planner publishes and only apply retrieves.
+resource "google_storage_bucket_iam_member" "plans" {
+  for_each = local.jobs
+
+  bucket = each.value.state_bucket
+  role   = each.value.action == "plan" ? "roles/storage.objectCreator" : "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.job[each.key].email}"
+
+  condition {
+    title      = "aegis-${each.key}-plans"
+    expression = "resource.name.startsWith('projects/_/buckets/${each.value.state_bucket}/objects/aegis/${each.value.env}/plans/')"
+  }
+}
