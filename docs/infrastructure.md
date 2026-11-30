@@ -86,3 +86,39 @@ state before any migration. To recover an older version, suspend writers,
 preserve the current object, review the selected generation and restore it
 under the same object name. Review the resulting plan before resuming changes.
 Never delete the bucket during application teardown.
+
+## Server container
+
+Build from the repository root with Docker BuildKit. Omit the platform flag for
+a native local build on an ARM machine.
+
+```sh
+docker build --platform linux/amd64 -t aegis:local .
+```
+
+The builder compiles `./cmd/server` with CGO disabled. Go embeds the agent Skills
+at build time. The distroless image runs the binary directly as UID/GID 65532.
+It contains no migration scripts. Prepare the database before starting the server.
+Startup can modify the ADK session schema.
+
+For local execution, prepare an ignored `.env.docker` using the application
+settings in `.env.example`. Supply real values at runtime, including a reachable
+database and the existing Firebase configuration. Provide any required local
+credentials through a read-only mount and set `GOOGLE_APPLICATION_CREDENTIALS`
+to the path inside the container. Never copy credentials into the image.
+On Docker Desktop, use `host.docker.internal` for host services such as Ollama.
+Container localhost addresses the container itself.
+
+```sh
+docker run --rm --env-file .env.docker -e HOST=0.0.0.0 -e PORT=8080 \
+  -p 127.0.0.1:8080:8080 aegis:local
+```
+
+The image defaults to Gin release mode and listens on all interfaces on port
+8080. Keep the host binding above to override the loopback default in the
+example environment file. On Cloud Run, use the injected `PORT`.
+
+Use an external HTTP probe for `GET /health` on the configured port. The route
+returns HTTP 200 once the server is listening. It checks process responsiveness
+only. Cloud Run probe configuration belongs to Phase 3. The image has no shell
+or in-container probe command.
