@@ -4,7 +4,7 @@
 
 Local application development needs no Terraform setup. The roots under
 `infra/terraform/envs` now define billable cloud infrastructure. Do not apply
-them without approval. Cloud Run service wiring remains pending in Phase 3C.
+them without approval. Cloud Run is optional during infrastructure bootstrap.
 
 Use Terraform 1.6 or later in the 1.x series. Keep each root's
 `.terraform.lock.hcl` in version control. Review provider upgrades together.
@@ -164,7 +164,7 @@ and access to its two secrets. It receives only the prediction permission for
 Vertex AI when selected and Cloud SQL Client only for managed PostgreSQL.
 Firebase remains external. The deployer can publish to the environment's
 Docker repository and act as its runtime identity. Treat deployment access as
-privileged. Cloud Run service-level deployment access follows in Phase 3C.
+privileged. The Cloud Run module grants Run Developer on the specific service.
 Use unique commit tags for immutable images and deploy by digest.
 
 ### GitHub federation
@@ -184,7 +184,7 @@ needs independent authorization in Phase 4. No JSON keys are needed.
 | Database | Existing VPC | Managed resources |
 | --- | --- | --- |
 | custom | omitted | No database or network resources |
-| custom | supplied | No database or network resources. Subnet IDs passed to Phase 3C |
+| custom | supplied | No database or network resources. Cloud Run uses the existing subnet |
 | cloud_sql | omitted | Dedicated VPC, regional subnet, private services access, instance and database |
 | cloud_sql | supplied | Instance and database on a preconfigured network |
 
@@ -210,7 +210,7 @@ space and enabled Service Networking. Terraform does not modify that peering.
 Use this option if a private Ollama host is already reachable on that network.
 A newly created VPC does not provide a route to a developer machine.
 
-Phase 3C must attach [Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc)
+The Cloud Run module attaches [Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc)
 when the vpc output is present. Use private range routing for internal endpoints.
 No paid connector or NAT gateway is defined. Public endpoints requiring a fixed
 egress IP need a separate design.
@@ -223,7 +223,7 @@ egress IP need a separate design.
   key-value converter drops TLS query parameters. A local database must be
   reachable from the runtime network.
 - **Cloud SQL** — PostgreSQL 16 Enterprise uses private IP only and requires
-  a connector. Phase 3C must run a pinned [Cloud SQL Auth Proxy v2](https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy)
+  a connector. Cloud Run starts a pinned [Cloud SQL Auth Proxy v2](https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy)
   sidecar with `--private-ip`, the cloud_sql connection name and a loopback
   listener on 127.0.0.1 port 5432. Wait for proxy readiness before starting
   Aegis because it pings PostgreSQL immediately. Allow outbound API access on
@@ -266,3 +266,70 @@ teardown first verify a restorable independent backup. Remove the database and
 instance guards in a separately reviewed change while the resources still exist.
 Then remove the database and instance before releasing private services access.
 Never remove externally managed networking as part of stack teardown.
+
+## Phase 3C — Cloud Run
+
+### First revision
+
+1. Leave `cloud_run` unset while preparing the registry, IAM, database and
+   secret versions. This skips only the service and its deployment binding.
+   Other selected resources, including managed SQL, can still incur costs.
+2. Before enabling the service, publish the Linux AMD64 server to the stack's
+   image path. Confirm database migrations, ADK permissions, Firebase project,
+   KMS key, model availability and Ollama reachability. For Cloud SQL also
+   select a reviewed v2 proxy digest from the official proxy repository.
+3. Use the commented `cloud_run` block in the environment example. Supply
+   sha256 digests and numeric Secret Manager version IDs. Never put payloads
+   in these fields. The server gets DATABASE_URL and DLP_WRAPPED_KEY through
+   Secret Manager references. Update the version IDs for rotation and retain
+   old versions while rollback revisions depend on them.
+4. Review and approve the infrastructure change separately. A new revision
+   starts the application and can trigger ADK migrations. The deployer receives
+   service-level update access only after initial creation. Production has
+   Terraform deletion protection. Removing the block requests service deletion.
+
+### Runtime and access
+
+The server listens on the injected PORT (8080) and uses cloud DLP. Both
+startup and liveness use GET /health. For managed SQL the server waits for
+the proxy's HTTP /readiness on 9090. Only the server is configured for ingress.
+Custom PostgreSQL omits the proxy and uses the supplied database URI directly.
+
+| Setting | Dev | Prod |
+| --- | --- | --- |
+| Service name | aegis-dev-server | aegis-prod-server |
+| Minimum instances | 0 | 0 |
+| Default maximum instances | 1 | 3 |
+| Concurrent requests per instance | 8 | 8 |
+| Request timeout including SSE | 900 seconds | 900 seconds |
+
+Each server has 1 vCPU and 512 MiB. The optional proxy adds 1 vCPU and 256 MiB.
+Budget for long-lived streams occupying concurrency slots. The instance limits
+do not cap model spend. Review database connection limits before increasing them.
+
+Ingress is internal and IAM checks remain enabled. No caller is granted
+invocation by this module. Review inherited permissions and grant Run Invoker
+only to approved callers with an internal network path. For protected chat
+requests use [Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
+with a Google ID token for the service URI in X-Serverless-Authorization and
+the Firebase bearer token in Authorization. Direct public clients cannot use
+this baseline. The service URI output does not grant access.
+
+### Model compatibility and releases
+
+The service pins Ollama nomic-embed-text at 768 dimensions to match the
+repository example. Verify the actual corpus model, version and preprocessing
+before enabling. Terraform cannot inspect stored embeddings. Vertex AI
+embeddings are blocked at service creation. The current loader requires a
+Gemini model name even for custom chat. Custom chat requires local_model and
+shares the Ollama HTTPS origin with embeddings. Use a reachable, trusted
+network-restricted endpoint with a valid certificate. No endpoint credentials
+are supported here. Do not expose an unauthenticated public Ollama server.
+
+Terraform owns the initial server image, proxy digest, environment and runtime
+settings. Subsequent releases update only the container named server by digest.
+Terraform ignores the first container's image to preserve those releases.
+Keep server first and update the bootstrap digest before any service recreation.
+Rollback can route traffic to a known good revision while its secrets and
+database schema remain compatible. Review traffic settings before the next
+infrastructure change. No deployment workflow is enabled by this phase.
