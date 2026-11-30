@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	defaultTopK     = 3
-	maxLineBytes    = 10 * 1024 * 1024
+	defaultTopK  = 3
+	maxLineBytes = 10 * 1024 * 1024
 )
 
 type datasetItem struct {
@@ -45,6 +45,7 @@ type searchResultOutput struct {
 	Content          string         `json:"content"`
 	Metadata         map[string]any `json:"metadata"`
 	Distance         float64        `json:"distance"`
+	RRFScore         float64        `json:"rrf_score,omitempty"`
 }
 
 type searchOutputLine struct {
@@ -322,6 +323,7 @@ func mapSearchResults(results []searchmodels.PolicySearchResult) []searchResultO
 			Content:          res.Content,
 			Metadata:         res.Metadata,
 			Distance:         res.Distance,
+			RRFScore:         res.RRFScore,
 		}
 	}
 	return out
