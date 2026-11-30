@@ -11,7 +11,7 @@ module "networking" {
 }
 
 locals {
-  # Phase 3C uses these IDs for Direct VPC egress when a private route is needed.
+  # Cloud Run uses these IDs for Direct VPC egress when a private route is needed.
   existing_vpc = var.existing_vpc == null ? null : {
     network    = "projects/${var.project_id}/global/networks/${var.existing_vpc.network}"
     subnetwork = "projects/${var.project_id}/regions/${var.region}/subnetworks/${var.existing_vpc.subnetwork}"

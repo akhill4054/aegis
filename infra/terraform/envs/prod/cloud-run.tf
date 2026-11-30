@@ -1,0 +1,42 @@
+variable "cloud_run" {
+  description = "Leave null until the image, database and secret versions are ready."
+  type = object({
+    image_digest            = string
+    proxy_digest            = optional(string)
+    database_secret_version = string
+    wrapped_key_version     = string
+    ollama_base_url         = string
+    gemini_model            = string
+    local_model             = optional(string, "")
+    local_model_think       = optional(bool, true)
+    max_instances           = optional(number, 3)
+  })
+  default = null
+}
+
+module "cloud_run" {
+  count  = var.cloud_run == null ? 0 : 1
+  source = "../../modules/cloud-run"
+
+  project_id         = var.project_id
+  region             = var.region
+  name_prefix        = local.name_prefix
+  production         = local.environment == "prod"
+  runtime_email      = module.iam.runtime_email
+  deploy_email       = module.iam.deploy_email
+  image_path         = module.registry.image_path
+  secret_ids         = { for key, secret in google_secret_manager_secret.runtime : key => secret.secret_id }
+  dlp_key_name       = var.dlp_key_name
+  llm_provider       = var.llm_provider
+  embedding_provider = var.embedding_provider
+  vpc                = local.vpc
+  cloud_sql          = local.use_cloud_sql ? { connection_name = module.cloud_sql[0].connection_name } : null
+  config             = var.cloud_run
+
+  depends_on = [module.iam, module.cloud_sql]
+}
+
+output "cloud_run" {
+  description = "Internal Cloud Run service name and URI after bootstrap."
+  value       = one(module.cloud_run[*].service)
+}

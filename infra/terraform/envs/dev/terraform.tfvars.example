@@ -16,3 +16,16 @@ github = null
 # existing_vpc = { network = "app-vpc", subnetwork = "app-run" }
 # Only used when cloud_sql creates a new network.
 run_subnet_cidr = "10.40.0.0/24"
+
+# Omit cloud_run during bootstrap. Replace all placeholders before enabling.
+# cloud_run = {
+#   image_digest            = "sha256:SERVER_DIGEST"
+#   proxy_digest            = "sha256:PROXY_V2_DIGEST" # Only for cloud_sql
+#   database_secret_version = "1"
+#   wrapped_key_version     = "1"
+#   ollama_base_url         = "https://ollama.example.invalid"
+#   gemini_model            = "gemini-2.5-flash"
+#   local_model             = "qwen3.5:9b" # Only for custom chat
+#   local_model_think       = true
+#   max_instances           = 1
+# }
