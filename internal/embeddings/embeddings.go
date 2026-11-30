@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -61,7 +62,10 @@ func (e *Embedder) EmbedText(ctx context.Context, text string) ([]float64, error
 	reqCtx, cancel := context.WithTimeout(ctx, singleEmbedTimeout)
 	defer cancel()
 
+	slog.Debug("EmbedText (raw)", "text", text)
+
 	processed := PreprocessQuery(text)
+	slog.Debug("EmbedText (processed)", "text", processed)
 
 	embeddings, err := e.embed(reqCtx, processed)
 	if err != nil {
