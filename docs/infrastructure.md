@@ -420,7 +420,7 @@ runs for the same pull request.
 | --- | --- |
 | Go files, cmd, internal, scripts, go.mod, go.sum, Dockerfile or .dockerignore | Repository-wide gofmt, go vet, Go build and Linux AMD64 Docker build |
 | infra/terraform | Recursive Terraform formatting and validation of bootstrap, dev and prod with remote backends disabled and read-only provider locks |
-| .github/workflows or .github/actions | Both jobs |
+| .github/workflows, .github/actions or .github/scripts | Both jobs |
 | Documentation only outside these paths | Change detection and PR checks |
 
 The workflow uses the Go version in go.mod and Terraform 1.6.6. Runners need
@@ -620,3 +620,74 @@ not exercise Firebase, chat, SSE or inference. If verification fails, inspect
 the live revision and traffic before retrying. A failed job can leave a
 published image or a changed service. Rollback is a separate operator action.
 Record the successful dev run, commit, image digest and revision for promotion.
+
+## Phase 4E — production promotion and rollback
+
+[Production release](../.github/workflows/deploy-prod.yml) runs by manual
+dispatch on main. It shares the terraform-prod concurrency group with
+production infrastructure changes. Use a fresh dispatch for every operation.
+No mode builds an image or migrates the database.
+
+### Before enabling
+
+1. Protect main and restrict the prod GitHub environment to main. Require
+   independent reviewers, prevent self-review and disable bypass. Confirm
+   that the repository supports these protections. Leave production federation
+   disabled if they are unavailable. The workflow checks GitHub approval
+   history for a human approver other than the dispatcher before cloud login.
+2. Configure the same four variables as dev in the prod environment using
+   the **production** stack outputs. Add DEV_GCP_PROJECT_ID and DEV_GCP_REGION
+   from the development stack for promotion. Use the deployment identity
+   aegis-prod-deploy. Keep runtime secrets in Secret Manager.
+3. Once that identity exists, set promotion_project_id in the **dev** stack
+   to the production project ID, even for a shared project. Have the operator
+   review and provision this repository-level Artifact Registry Reader grant.
+   Keep the dev plan environment's TF_VARS_JSON consistent. Leaving the
+   setting null grants no promotion access through this resource.
+4. Confirm the production registry exists. For deploy and rollback, also
+   confirm the service exists with its service-level deployment binding.
+   Review any infrastructure changes and database compatibility before approval.
+
+### Manual inputs
+
+| Mode | Required inputs in addition to mode | Result |
+| --- | --- | --- |
+| publish-only (default) | dev_run and digest | Copies the approved image without contacting Cloud Run |
+| deploy | dev_run and digest | Copies the approved image, checks the new revision and routes traffic |
+| rollback | revision and digest | Routes traffic to a retained production revision without copying images |
+
+Supply the full sha256 digest including its prefix. Leave unused inputs blank.
+For promotion, open the successful **dev deploy** run and compare its summary
+with the requested digest. Use the numeric run ID from the URL. A dev
+publish-only run is ineligible. The workflow checks the source workflow, run
+title, main branch, deployment step and immutable tag for the latest attempt.
+Keep the dev run title and verification step name synchronized with these checks.
+
+The workflow checks the source tag against the requested digest, uses
+[Buildx imagetools](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
+to copy by digest, then verifies the production tag resolves to the same
+digest. Each promotion uses a unique release tag. For initial setup use
+publish-only, then supply that digest to the operator creating Cloud Run.
+
+### Traffic changes and recovery
+
+The [traffic script](../.github/scripts/production-traffic.sh) records the
+currently serving revision and refuses split traffic. Deploy stages the server
+image with no traffic. Both modes verify the target belongs to the production
+service, uses its runtime identity, matches the approved server digest and
+reports Ready. The script checks the previous target again before switching
+100% of traffic and verifies the resulting service status.
+
+Traffic stays pinned to the selected revision. Terraform ignores traffic
+routing and the server image. After a Terraform change creates a revision,
+review the new configuration and use deploy with an approved dev image to
+activate it. Coordinate console changes separately. Readiness checks do not
+exercise authenticated requests, SSE or model output.
+
+For rollback, select the previous known-good production revision and verify
+its **own** digest, secret versions, proxy configuration and schema compatibility.
+Rollback restores that revision's configuration and leaves the database and
+Terraform template unchanged. If the revision was removed or is no longer
+ready, use the operator recovery process. A failed run can leave a copied
+image, a staged revision or changed traffic. Inspect actual routing before
+any retry. No automatic rollback or cleanup runs on failure.
