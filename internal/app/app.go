@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/adk/v2/agent"
@@ -34,25 +35,42 @@ func New(ctx context.Context) (*App, error) {
 		return nil, fmt.Errorf("load configuration: %w", err)
 	}
 
-	platform.SetupLogging(cfg.LogLevel, false)
+	jsonLogs := platform.UseJSONLogs(cfg.AppEnv)
+	platform.SetupLogging(cfg.LogLevel, jsonLogs)
+	slog.Info("Configuration loaded",
+		"app_env", cfg.AppEnv,
+		"log_level", cfg.LogLevel,
+		"json_logs", jsonLogs,
+		"project", cfg.Project,
+		"location", cfg.Location,
+	)
 
 	pool, err := database.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
+	slog.Info("Database connection pool initialized")
 
 	piiService, err := pii.NewPIIService(ctx, cfg)
 	if err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("initialize PII service: %w", err)
 	}
+	slog.Info("PII service initialized", "dlp_mode", cfg.DLPMode)
 
 	embedder, err := embeddings.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
 	if err != nil {
-		piiService.Close()
+		if closeErr := piiService.Close(); closeErr != nil {
+			slog.Warn("Failed to close PII service during cleanup", "error", closeErr)
+		}
 		pool.Close()
 		return nil, fmt.Errorf("initialize embedder: %w", err)
 	}
+	slog.Info("Embedder initialized",
+		"provider", cfg.EmbeddingProvider,
+		"model", cfg.EmbeddingModel,
+		"dimensions", cfg.EmbeddingDimensions,
+	)
 
 	knowledgeService := search.NewKnowledgeService(
 		searchrepo.NewKnowledgeRepository(pool),
@@ -63,17 +81,23 @@ func New(ctx context.Context) (*App, error) {
 
 	rootAgent, err := aegisagent.Initialize(ctx, cfg, knowledgeService)
 	if err != nil {
-		piiService.Close()
+		if closeErr := piiService.Close(); closeErr != nil {
+			slog.Warn("Failed to close PII service during cleanup", "error", closeErr)
+		}
 		pool.Close()
 		return nil, fmt.Errorf("initialize agent: %w", err)
 	}
+	slog.Info("Agent initialized", "use_local_model", cfg.UseLocalModel)
 
 	sessionService, err := database.NewSessionService(pool)
 	if err != nil {
-		piiService.Close()
+		if closeErr := piiService.Close(); closeErr != nil {
+			slog.Warn("Failed to close PII service during cleanup", "error", closeErr)
+		}
 		pool.Close()
 		return nil, fmt.Errorf("initialize session service: %w", err)
 	}
+	slog.Info("Session service initialized")
 
 	return &App{
 		Config:         cfg,
@@ -90,9 +114,14 @@ func (a *App) Close() {
 		return
 	}
 	if a.PIIService != nil {
-		a.PIIService.Close()
+		if err := a.PIIService.Close(); err != nil {
+			slog.Warn("Failed to close PII service", "error", err)
+		} else {
+			slog.Info("PII service closed")
+		}
 	}
 	if a.Pool != nil {
 		a.Pool.Close()
+		slog.Info("Database connection pool closed")
 	}
 }
