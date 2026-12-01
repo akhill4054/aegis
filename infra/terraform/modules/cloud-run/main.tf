@@ -140,7 +140,8 @@ resource "google_cloud_run_v2_service" "server" {
   }
 
   lifecycle {
-    ignore_changes = [template[0].containers[0].image]
+    # Release workflows own the server image and any explicit rollback routing.
+    ignore_changes = [template[0].containers[0].image, traffic]
 
     precondition {
       condition     = var.embedding_provider == "custom"
