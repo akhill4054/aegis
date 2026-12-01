@@ -568,3 +568,55 @@ pull request or scheduled event starts either workflow.
    approval windows or partial failure. Do not rerun old jobs. For rollback,
    review a corrective change and generate a new plan. Never restore an old
    state file as a routine rollback.
+
+## Phase 4D — development releases
+
+[Deploy development](../.github/workflows/deploy-dev.yml) is a manual GitHub
+Actions workflow for main. Set up the dev registry and Phase 3A application
+deployment identity first. Protect main and restrict the GitHub environment
+named dev to main. Configure these GitHub environment variables from the
+development stack outputs.
+
+| Variable | Terraform output |
+| --- | --- |
+| GCP_PROJECT_ID | stack.project_id |
+| GCP_REGION | stack.region |
+| GCP_SERVICE_ACCOUNT | deployment.deploy_service_account |
+| GCP_WORKLOAD_IDENTITY_PROVIDER | deployment.github_provider |
+
+The provider output requires the application stack's github input. Use the
+dev deployment pool and account, separate from the Terraform identities.
+Authentication uses OIDC. No runtime secrets or service account key belong
+in GitHub. The repository and service names follow the dev naming convention.
+
+### First image
+
+1. Select Deploy development, choose main and keep the default publish-only
+   mode. The job checks Go formatting, runs vet, compiles the packages and
+   builds a Linux AMD64 image before Google authentication. It checks that the
+   commit is still the head of main before publishing.
+2. Read the image reference in the run summary. Tags include the full commit
+   SHA, run ID and attempt number. Each run publishes a new immutable tag.
+   Copy only the sha256 digest including its prefix after the @ character
+   into the dev cloud_run.image_digest input.
+3. Complete the Phase 3C prerequisites and use the operator process for service
+   creation. Keep TF_VARS_JSON in sync. Publish-only skips Cloud Run entirely
+   and incurs registry storage costs when run.
+
+### Subsequent releases
+
+Choose deploy to build, publish and update the existing aegis-dev-server.
+The workflow first checks the runtime identity, server container and 100%
+latest-revision traffic policy. A pinned rollback or split traffic requires
+operator review. The job shares the terraform-dev concurrency group with
+infrastructure jobs. Coordinate dispatches because a newer pending run can
+replace an older pending run.
+
+The [service update](https://docs.cloud.google.com/sdk/gcloud/reference/run/services/update)
+targets only the server container by digest. The workflow checks that the
+requested image is in the service template, the latest created revision is
+ready and it receives 100% of traffic. This is a control-plane check. It does
+not exercise Firebase, chat, SSE or inference. If verification fails, inspect
+the live revision and traffic before retrying. A failed job can leave a
+published image or a changed service. Rollback is a separate operator action.
+Record the successful dev run, commit, image digest and revision for promotion.
