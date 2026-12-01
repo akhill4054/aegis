@@ -11,8 +11,6 @@ import (
 	"unicode/utf8"
 )
 
-const defaultMockScope = "__default__"
-
 type mockPIIPattern struct {
 	infoType string
 	pattern  *regexp.Regexp
@@ -69,57 +67,47 @@ type mockValueKey struct {
 // MockDLPClient provides deterministic, in-memory PII tokenization for local development.
 type MockDLPClient struct {
 	mu             sync.Mutex
-	tokensToValues map[string]map[string]string
-	valuesToTokens map[string]map[mockValueKey]string
+	tokensToValues map[string]string
+	valuesToTokens map[mockValueKey]string
 }
 
 // NewMockDLPClient creates an empty MockDLPClient.
 func NewMockDLPClient() *MockDLPClient {
 	return &MockDLPClient{
-		tokensToValues: make(map[string]map[string]string),
-		valuesToTokens: make(map[string]map[mockValueKey]string),
+		tokensToValues: make(map[string]string),
+		valuesToTokens: make(map[mockValueKey]string),
 	}
 }
 
-// Tokenize replaces recognized PII values with deterministic scoped surrogate tokens.
-func (c *MockDLPClient) Tokenize(_ context.Context, text, interactionID string) (string, error) {
-	scope := interactionID
-	if scope == "" {
-		scope = defaultMockScope
-	}
-
+// Tokenize replaces recognized PII values with deterministic surrogate tokens.
+func (c *MockDLPClient) Tokenize(_ context.Context, text, _ string) (string, error) {
 	result := text
 	for _, spec := range mockPIIPatterns {
-		result = c.replacePattern(result, scope, spec)
+		result = c.replacePattern(result, spec)
 	}
 	return result, nil
 }
 
 // Detokenize replaces mock surrogate tokens in text with their original values.
-func (c *MockDLPClient) Detokenize(_ context.Context, text, interactionID string) (string, error) {
-	scope := interactionID
-	if scope == "" {
-		scope = defaultMockScope
-	}
-
+func (c *MockDLPClient) Detokenize(_ context.Context, text, _ string) (string, error) {
 	c.mu.Lock()
-	tokenMap := c.tokensToValues[scope]
+	hasTokens := len(c.tokensToValues) > 0
 	c.mu.Unlock()
-	if len(tokenMap) == 0 {
+	if !hasTokens {
 		return text, nil
 	}
 
 	return mockTokenPattern.ReplaceAllStringFunc(text, func(token string) string {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if original, ok := c.tokensToValues[scope][token]; ok {
+		if original, ok := c.tokensToValues[token]; ok {
 			return original
 		}
 		return token
 	}), nil
 }
 
-func (c *MockDLPClient) replacePattern(input, scope string, spec mockPIIPattern) string {
+func (c *MockDLPClient) replacePattern(input string, spec mockPIIPattern) string {
 	indices := spec.pattern.FindAllStringSubmatchIndex(input, -1)
 	if len(indices) == 0 {
 		return input
@@ -139,7 +127,7 @@ func (c *MockDLPClient) replacePattern(input, scope string, spec mockPIIPattern)
 		}
 
 		value := input[groupStart:groupEnd]
-		token := c.getOrCreateToken(scope, spec.infoType, value)
+		token := c.getOrCreateToken(spec.infoType, value)
 
 		out = append(out, input[last:groupStart]...)
 		out = append(out, token...)
@@ -170,29 +158,21 @@ func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
-func (c *MockDLPClient) getOrCreateToken(scope, infoType, value string) string {
+func (c *MockDLPClient) getOrCreateToken(infoType, value string) string {
 	key := mockValueKey{infoType: infoType, value: value}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	valueMap, ok := c.valuesToTokens[scope]
-	if !ok {
-		valueMap = make(map[mockValueKey]string)
-		c.valuesToTokens[scope] = valueMap
-	}
-	if existing, exists := valueMap[key]; exists {
+	if existing, exists := c.valuesToTokens[key]; exists {
 		return existing
 	}
 
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s", scope, infoType, value)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s", infoType, value)))
 	digest := hex.EncodeToString(sum[:])[:10]
 	token := fmt.Sprintf("%s(MOCK:%s:%s)", SurrogateType, infoType, digest)
 
-	valueMap[key] = token
-	if _, ok := c.tokensToValues[scope]; !ok {
-		c.tokensToValues[scope] = make(map[string]string)
-	}
-	c.tokensToValues[scope][token] = value
+	c.valuesToTokens[key] = token
+	c.tokensToValues[token] = value
 	return token
 }
