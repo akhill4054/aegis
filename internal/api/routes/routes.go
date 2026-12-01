@@ -14,5 +14,6 @@ func Register(router *gin.Engine, authMiddleware gin.HandlerFunc, chatService *c
 		protected := router.Group("")
 		protected.Use(authMiddleware)
 		RegisterChatRoutes(protected, chatService)
+		RegisterSessionRoutes(protected, chatService)
 	}
 }
