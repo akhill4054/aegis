@@ -67,7 +67,7 @@ func NewPolicySearchTool(searcher PolicySearcher) (tool.Tool, error) {
 				docCode = *args.DocumentCode
 			}
 
-			slog.Info(
+			slog.Debug(
 				"Tool call",
 				"tool", PolicySearchToolName,
 				"query", args.Query,
