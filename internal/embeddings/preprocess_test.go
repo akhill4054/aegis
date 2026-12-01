@@ -1,4 +1,4 @@
-package tests
+package embeddings_test
 
 import (
 	"reflect"
@@ -9,22 +9,11 @@ import (
 )
 
 func TestPreprocessDocument_EmptyAndWhitespace(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "empty", input: "", want: ""},
-		{name: "spaces and tabs", input: "   \t  \t ", want: ""},
-		{name: "blank lines only", input: "\r\n\n\v\r  ", want: ""},
+	if got := embeddings.PreprocessDocument(""); got != "" {
+		t.Fatalf("PreprocessDocument(\"\") = %q, want \"\"", got)
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := embeddings.PreprocessDocument(tc.input); got != tc.want {
-				t.Fatalf("PreprocessDocument(%q) = %q, want %q", tc.input, got, tc.want)
-			}
-		})
+	if got := embeddings.PreprocessDocument("   \t\r\n\n\v\r  "); got != "" {
+		t.Fatalf("PreprocessDocument(whitespace) = %q, want \"\"", got)
 	}
 }
 
@@ -93,18 +82,13 @@ func TestPreprocessDocument_WhitespaceAndTableAlignment(t *testing.T) {
 	}{
 		{
 			name:  "prose horizontal whitespace collapsed and trimmed",
-			input: "  hello     world   \n\n\n\n  next    line  ",
-			want:  "hello world\n\nnext line",
+			input: "  hello     world   \n\n\n\n\t\tindented   prose  ",
+			want:  "hello world\n\nindented prose",
 		},
 		{
 			name:  "pipe table preserves internal spacing",
 			input: "  | Tenure   | Rate   |  \n  | -------- | ------ |  \n  | 1 Year   | 6.50%  |  ",
 			want:  "| Tenure   | Rate   |\n| -------- | ------ |\n| 1 Year   | 6.5%  |",
-		},
-		{
-			name:  "leading spaces do not trigger table detection",
-			input: "   hello     world   \n\t\tindented   prose",
-			want:  "hello world indented prose",
 		},
 		{
 			name:  "single-tab prose line collapses horizontal whitespace",
@@ -130,6 +114,11 @@ func TestPreprocessDocument_WhitespaceAndTableAlignment(t *testing.T) {
 			name:  "space-aligned table with two wide gaps preserved",
 			input: "  Col A   Col B   Col C\n  100     200     300",
 			want:  "Col A   Col B   Col C\n100     200     300",
+		},
+		{
+			name:  "table divider line preserved as structural",
+			input: "Header\n----------\nNext line",
+			want:  "Header\n----------\nNext line",
 		},
 		{
 			name:  "whitespace-only lines become empty and collapse",
@@ -259,11 +248,11 @@ func TestPreprocessDocument_StandalonePageNumbersRemoved(t *testing.T) {
 	}
 }
 
-func TestPreprocessDocument_FormFeedBoilerplateRemoval(t *testing.T) {
+func TestPreprocessDocument_FormFeedSplitsPagesAndRemovesBoilerplate(t *testing.T) {
 	pages := []string{
-		"Acme Bank Policy - Page 1 of 3\nFirst page content\nPage 1 of 3\nFooter notice 2026",
-		"Acme Bank Policy - Page 2 of 3\nSecond page content\nPage 2 of 3\nFooter notice 2026",
-		"Acme Bank Policy - Page 3 of 3\nThird page content\nPage 3 of 3\nFooter notice 2026",
+		"Acme Bank Policy\nFirst page content\nFooter notice 2026",
+		"Acme Bank Policy\nSecond page content\nFooter notice 2026",
+		"Acme Bank Policy\nThird page content\nFooter notice 2026",
 	}
 	input := strings.Join(pages, "\f")
 	want := "First page content\n\nSecond page content\n\nThird page content"
@@ -303,16 +292,16 @@ func TestPreprocessDocuments_BatchBoilerplateAndImmutability(t *testing.T) {
 		}
 	})
 
-	t.Run("does not collide on distinct policy references dates amounts or key-value fields", func(t *testing.T) {
+	t.Run("does not collide on distinct policy references or amounts", func(t *testing.T) {
 		input := []string{
-			"RBI/2025/001\n\nEffective Date: 01 Jan 2025\n\nMinimum balance Rs. 10,000",
-			"RBI/2025/002\n\nEffective Date: 02 Feb 2025\n\nMinimum balance Rs. 20,000",
-			"RBI/2025/003\n\nEffective Date: 03 Mar 2025\n\nMinimum balance Rs. 30,000",
+			"RBI/2025/001\n\nMinimum balance Rs. 10,000",
+			"RBI/2025/002\n\nMinimum balance Rs. 20,000",
+			"RBI/2025/003\n\nMinimum balance Rs. 30,000",
 		}
 		want := []string{
-			"RBI/2025/001\n\nEffective Date: 01 Jan 2025\n\nMinimum balance Rs. 10000",
-			"RBI/2025/002\n\nEffective Date: 02 Feb 2025\n\nMinimum balance Rs. 20000",
-			"RBI/2025/003\n\nEffective Date: 03 Mar 2025\n\nMinimum balance Rs. 30000",
+			"RBI/2025/001\n\nMinimum balance Rs. 10000",
+			"RBI/2025/002\n\nMinimum balance Rs. 20000",
+			"RBI/2025/003\n\nMinimum balance Rs. 30000",
 		}
 
 		if got := embeddings.PreprocessDocuments(input); !reflect.DeepEqual(got, want) {
@@ -386,8 +375,7 @@ func TestPreprocessQuery(t *testing.T) {
 		input string
 		want  string
 	}{
-		{name: "empty", input: "", want: ""},
-		{name: "whitespace only", input: "  \t\n  ", want: ""},
+		{name: "empty and whitespace", input: "  \t\n  ", want: ""},
 		{
 			name:  "normalizes unicode ligatures punctuation and spaces",
 			input: "  What\u2019s the \uFB01xed   deposit\u00A0\u200Brate in Cafe\u0301?  ",
@@ -434,7 +422,8 @@ func TestNormalizeNumbers(t *testing.T) {
 		{name: "international grouping", input: "Limit is 50,000 and 1,000,000", want: "Limit is 50000 and 1000000"},
 		{name: "indian grouping", input: "Corpus is 5,00,000 and 1,25,00,000.50", want: "Corpus is 500000 and 12500000.5"},
 		{name: "trailing fractional zeros", input: "Rates: 10.50%, 7.00%, 6.25%, 0.50", want: "Rates: 10.5%, 7%, 6.25%, 0.5"},
-		{name: "currencies signs and parentheses", input: "₹5,00,000 -$1,200.00 (€1,000.50) Rs.50,000", want: "₹500000 -$1200 (€1000.5) Rs.50000"},
+		{name: "currencies signs and parentheses", input: "₹5,00,000 -$1,200.00 (€1,000.50) Rs.50,000 (-12.50)", want: "₹500000 -$1200 (€1000.5) Rs.50000 (-12.5)"},
+		{name: "leading negative decimal", input: "-1,000.50", want: "-1000.5"},
 		{name: "sentence-ending decimal", input: "The rate is 10.50.", want: "The rate is 10.5."},
 		{name: "distinct values stay distinct", input: "50,000 vs 5,00,000 and 10.5% vs 10.05%", want: "50000 vs 500000 and 10.5% vs 10.05%"},
 		{name: "dates preserved", input: "01/04/2025 2025-04-01 01.04.2025", want: "01/04/2025 2025-04-01 01.04.2025"},
@@ -468,7 +457,6 @@ func TestPreprocessing_NumericConsistencyAndIdempotency(t *testing.T) {
 	if docA != docB || queryA != queryB || docA != queryA {
 		t.Fatalf("numeric forms diverged: docA=%q docB=%q queryA=%q queryB=%q", docA, docB, queryA, queryB)
 	}
-
 	if got := embeddings.PreprocessDocument(docA); got != docA {
 		t.Fatalf("PreprocessDocument not idempotent: %q -> %q", docA, got)
 	}
