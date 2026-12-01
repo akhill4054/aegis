@@ -1,18 +1,19 @@
 
-.PHONY: install adk run test test-go test-py db-ui ingest eval
+.PHONY: install adk run web dev test test-go test-py db-ui ingest eval
 
 PYTHON_BIN := $(shell if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi)
 
 AIR_FLAGS := --build.include_ext "go,yaml,yml,json" \
-	--build.exclude_dir "assets,tmp,vendor,testdata,scripts,bin,dist,.venv,venv" \
+	--build.exclude_dir "assets,tmp,vendor,testdata,scripts,bin,dist,.venv,venv,web" \
 	--build.send_interrupt true \
 	--build.kill_delay "500ms" \
 	--misc.clean_on_exit true
 
-# Install Go module dependencies.
+# Install Go module and frontend dependencies.
 # Usage: make install
 install:
 	go mod download
+	npm --prefix web install
 
 # Run the ADK web/API server with live reload via air.
 # Usage: make adk
@@ -25,6 +26,19 @@ adk:
 run:
 	@command -v air >/dev/null 2>&1 || { echo "air not found; install with: go install github.com/air-verse/air@latest"; exit 1; }
 	air --build.cmd "go build -o ./tmp/server ./cmd/server" --build.bin "./tmp/server" $(AIR_FLAGS)
+
+# Run the frontend dev server with HMR / auto-restart on config and env changes.
+# Usage: make web
+web:
+	npm --prefix web run dev
+
+# Run the Go HTTP server and frontend dev server together.
+# Usage: make dev
+dev:
+	@trap 'trap - INT TERM; kill -TERM $$api_pid $$web_pid 2>/dev/null; wait $$api_pid $$web_pid 2>/dev/null' INT TERM; \
+	$(MAKE) run & api_pid=$$!; \
+	$(MAKE) web & web_pid=$$!; \
+	wait $$api_pid $$web_pid
 
 # Run both Go and Python test suites with verbose output and unbuffered prints.
 # Usage: make test

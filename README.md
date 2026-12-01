@@ -1,6 +1,6 @@
 # Aegis
 
-A zero-trust, AI-powered banking assistant built with Go and Google ADK. It uses Gemini on Vertex AI, PostgreSQL with pgvector for policy retrieval, and Google Cloud DLP for PII protection.
+A zero-trust, AI-powered banking assistant built with Go and Google ADK. It uses Gemini on Vertex AI, PostgreSQL with pgvector for policy retrieval, Google Cloud DLP for PII protection, and Firebase Authentication to protect API endpoints with Bearer ID tokens.
 
 The system retrieves relevant banking policies and uses a multi-agent loop to generate and validate responses. It maintains audit logs for traceability and supports buffered and SSE-based streaming responses.
 
