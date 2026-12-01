@@ -1,5 +1,7 @@
 # Aegis infrastructure
 
+Start with the [CI/CD runbook](ci-cd.md) for the GitHub environment matrix, first rollout and recovery procedures.
+
 ## Terraform foundation
 
 Local application development needs no Terraform setup. The roots under
@@ -328,11 +330,11 @@ are supported here. Do not expose an unauthenticated public Ollama server.
 
 Terraform owns the initial server image, proxy digest, environment and runtime
 settings. Subsequent releases update only the container named server by digest.
-Terraform ignores the first container's image to preserve those releases.
+Terraform ignores the first container's image and service traffic routing.
 Keep server first and update the bootstrap digest before any service recreation.
 Rollback can route traffic to a known good revision while its secrets and
 database schema remain compatible. Review traffic settings before the next
-infrastructure change. No deployment workflow is enabled by this phase.
+infrastructure change. Production releases pin traffic to a verified revision.
 
 ## Phase 3D — cost controls
 
@@ -432,7 +434,7 @@ start the server, publish images, plan infrastructure or deploy changes.
 
 The [bootstrap root](../infra/terraform/bootstrap/) is managed separately by
 an authorized operator. Its backend and credentials must stay outside both
-application stacks and all GitHub jobs. Phase 4C will add the manual workflows.
+application stacks and all GitHub jobs. Phase 4C covers the manual workflows.
 The existing application deployment pools remain independent.
 
 | GitHub environment | Workflow under .github/workflows | Service account ID |
@@ -483,9 +485,10 @@ verifying reviewer protection. Otherwise leave apply operator-only.
 
 ### Authorization boundaries
 
-Both jobs can refresh project infrastructure metadata, read only their
+Both jobs can refresh project infrastructure metadata, read their
 `aegis/<env>/default.tfstate` object and manage the matching `default.tflock`.
-Only apply can write that state. [GCS listing](https://docs.cloud.google.com/storage/docs/access-control/iam)
+Only apply can write that state. The planner can create private plan objects
+and apply can read them under the same stack’s plans prefix. [GCS listing](https://docs.cloud.google.com/storage/docs/access-control/iam)
 is bucket-wide, so object names in a shared bucket are visible to both jobs.
 Use dedicated state buckets to isolate names. Review inherited grants because
 conditional bindings cannot narrow permissions granted elsewhere.
@@ -515,7 +518,7 @@ The [plan workflow](../.github/workflows/terraform-plan.yml) and
 manual dispatches on main. They target dev or prod, never bootstrap. No merge,
 pull request or scheduled event starts either workflow.
 
-### Before enabling
+### Before enabling Terraform automation
 
 1. Review the Phase 4B environment protections and bootstrap grants, including
    the plan storage bindings in state.tf. Seed each environment's state with
@@ -628,7 +631,7 @@ dispatch on main. It shares the terraform-prod concurrency group with
 production infrastructure changes. Use a fresh dispatch for every operation.
 No mode builds an image or migrates the database.
 
-### Before enabling
+### Before enabling production releases
 
 1. Protect main and restrict the prod GitHub environment to main. Require
    independent reviewers, prevent self-review and disable bypass. Confirm
