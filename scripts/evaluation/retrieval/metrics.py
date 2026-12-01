@@ -1,188 +1,34 @@
-"""Content-matching evaluation logic and aggregate metrics for retrieval.
+"""Retrieval evaluation scoring and aggregate metric summarization.
 
-These metrics measure how many key facts from an expected answer show up in
-the retrieved policy text. They are NOT conventional ID-based Recall@K or
-Precision@K, because stable policy/chunk IDs and source references are not
-currently used as evaluation ground truth in the database.
+Combines lexical content-matching (content_matching.py) and optional
+ID-based ranking metrics (ranking.py). Public helper functions are
+re-exported here to keep existing imports stable.
 """
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from typing import Any
 
-# Common English filler words excluded from overlap checks.
-# Negation words ("no", "not", "never", "cannot") are intentionally NOT here
-# so "must not exceed" is not treated the same as "must exceed".
-_STOPWORDS = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "any",
-        "are",
-        "as",
-        "at",
-        "be",
-        "been",
-        "before",
-        "both",
-        "but",
-        "by",
-        "can",
-        "for",
-        "from",
-        "has",
-        "have",
-        "if",
-        "in",
-        "into",
-        "is",
-        "it",
-        "its",
-        "may",
-        "more",
-        "must",
-        "of",
-        "on",
-        "or",
-        "other",
-        "over",
-        "shall",
-        "should",
-        "such",
-        "than",
-        "that",
-        "the",
-        "their",
-        "them",
-        "then",
-        "there",
-        "these",
-        "they",
-        "this",
-        "to",
-        "under",
-        "until",
-        "up",
-        "upon",
-        "was",
-        "were",
-        "when",
-        "where",
-        "whether",
-        "which",
-        "while",
-        "who",
-        "whom",
-        "whose",
-        "will",
-        "with",
-        "within",
-        "without",
-        "would",
-    }
+from scripts.evaluation.retrieval.content_matching import (
+    extract_fact_tokens,
+    match_expected_against_text,
+    normalize_text,
+)
+from scripts.evaluation.retrieval.ranking import (
+    compute_id_ranking_metrics,
+    extract_result_chunk_id,
 )
 
-_NEGATION_TOKENS = frozenset({"no", "not", "never", "cannot", "without"})
-_NUMBER_COMMA_RE = re.compile(r"(?<=\d),(?=\d)")
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
-
-
-# ---------------------------------------------------------------------------
-# Content-matching logic (decoupled from metric aggregation)
-# ---------------------------------------------------------------------------
-
-
-def normalize_text(text: str) -> str:
-    """Clean up text so small formatting differences do not break matching.
-
-    We need this because banking text often formats the same value in slightly
-    different ways (for example, "₹50,000" vs "50000", or extra spaces and
-    capital letters). Lowercasing, removing commas inside numbers, and turning
-    common contractions like "can't" into "cannot" makes comparisons fairer.
-
-    Returns a single-spaced, lowercase string.
-    """
-    lowered = text.casefold()
-    # Keep negations recognizable even when written as contractions.
-    lowered = re.sub(r"\bcan't\b", "cannot", lowered)
-    lowered = re.sub(r"\bmustn't\b", "must not", lowered)
-    lowered = re.sub(r"\bdon't\b", "do not", lowered)
-    lowered = re.sub(r"\bdoesn't\b", "does not", lowered)
-    lowered = re.sub(r"\bshouldn't\b", "should not", lowered)
-    without_commas = _NUMBER_COMMA_RE.sub("", lowered)
-    return re.sub(r"\s+", " ", without_commas).strip()
-
-
-def extract_fact_tokens(text: str) -> set[str]:
-    """Pull out the important words and numbers from a piece of text.
-
-    We skip filler words like "the", "and", and "is" so a match score reflects
-    meaningful facts (numbers like "50000", acronyms like "kyc", key nouns,
-    and negation words like "not" or "no") instead of everyday grammar.
-
-    Returns a set of unique normalized tokens.
-    """
-    normalized = normalize_text(text)
-    tokens: set[str] = set()
-    for token in _TOKEN_RE.findall(normalized):
-        if token in _STOPWORDS:
-            continue
-        if token.isdigit() or token in _NEGATION_TOKENS or len(token) >= 3:
-            tokens.add(token)
-    return tokens
-
-
-def match_expected_against_text(
-    expected_answer: str,
-    retrieved_text: str,
-    *,
-    threshold: float = 0.5,
-) -> dict[str, Any]:
-    """Check how many facts from the expected answer appear in retrieved text.
-
-    We use this to score a single policy chunk (or all top chunks combined)
-    without needing an LLM judge or heavy NLP library. It also reports missing
-    numbers and flags a possible negation mismatch so reviewers can spot
-    risky false positives like "must exceed" matching "must not exceed".
-
-    Returns a dictionary containing coverage counts, term_coverage (0.0 to 1.0),
-    is_match (whether coverage meets threshold), missing_numbers, and
-    possible_negation_mismatch.
-    """
-    expected_tokens = extract_fact_tokens(expected_answer)
-    if not expected_tokens:
-        return {
-            "expected_terms_count": 0,
-            "matched_terms_count": 0,
-            "term_coverage": 0.0,
-            "is_match": False,
-            "missing_numbers": [],
-            "possible_negation_mismatch": False,
-        }
-
-    retrieved_tokens = extract_fact_tokens(retrieved_text)
-    matched_tokens = expected_tokens & retrieved_tokens
-    coverage = len(matched_tokens) / len(expected_tokens)
-
-    expected_numbers = {tok for tok in expected_tokens if tok.isdigit()}
-    missing_numbers = sorted(expected_numbers - retrieved_tokens)
-
-    # Simple warning flag: expected answer says "not"/"no"/etc., retrieved text does not.
-    expected_has_negation = bool(expected_tokens & _NEGATION_TOKENS)
-    retrieved_has_negation = bool(retrieved_tokens & _NEGATION_TOKENS)
-    possible_negation_mismatch = expected_has_negation and not retrieved_has_negation
-
-    return {
-        "expected_terms_count": len(expected_tokens),
-        "matched_terms_count": len(matched_tokens),
-        "term_coverage": round(coverage, 4),
-        "is_match": coverage >= threshold,
-        "missing_numbers": missing_numbers,
-        "possible_negation_mismatch": possible_negation_mismatch,
-    }
+__all__ = [
+    "compute_aggregate_metrics",
+    "compute_id_ranking_metrics",
+    "evaluate_question_results",
+    "extract_fact_tokens",
+    "extract_result_chunk_id",
+    "match_expected_against_text",
+    "normalize_text",
+]
 
 
 def evaluate_question_results(
@@ -190,22 +36,23 @@ def evaluate_question_results(
     expected_answer: str,
     results: list[dict[str, Any]],
     expected_document_code: str | None = None,
+    expected_chunk_ids: list[str] | set[str] | None = None,
+    top_k: int | None = None,
     threshold: float = 0.5,
 ) -> dict[str, Any]:
     """Score all retrieved policy chunks for one evaluation question.
 
-    We score each chunk on its own AND all chunks combined because some
-    questions (like comparisons) need facts split across two different
-    policies. We also track both:
-      - first_match_rank: the earliest rank that meets the match threshold
-      - best_coverage_rank: the rank with the highest individual coverage
-
-    These can differ (for example, rank 1 may barely pass while rank 2 covers
-    far more of the answer). `policy_code` is kept as diagnostic info only and
-    is never treated as ground truth.
-
-    Returns a dictionary of per-question scores and per-chunk match details.
+    Scores each chunk individually and all chunks combined for lexical coverage.
+    When `expected_chunk_ids` is provided, also computes binary-relevance
+    `recall_at_k`, `reciprocal_rank`, and `ndcg_at_k`.
     """
+    id_metrics = compute_id_ranking_metrics(
+        results,
+        expected_chunk_ids,
+        top_k=top_k,
+    )
+    relevant_set = set(id_metrics["expected_chunk_ids"])
+
     if not results:
         return {
             "result_count": 0,
@@ -217,6 +64,10 @@ def evaluate_question_results(
             "content_hit": False,
             "combined_content_hit": False,
             "combined_missing_numbers": [],
+            "expected_chunk_ids": id_metrics["expected_chunk_ids"],
+            "recall_at_k": id_metrics["recall_at_k"],
+            "reciprocal_rank": id_metrics["reciprocal_rank"],
+            "ndcg_at_k": id_metrics["ndcg_at_k"],
             "matches": [],
         }
 
@@ -253,17 +104,24 @@ def evaluate_question_results(
         if score["is_match"] and first_match_rank is None:
             first_match_rank = rank
 
+        resolved_chunk_id = extract_result_chunk_id(result)
         per_chunk_matches.append(
             {
                 "rank": rank,
+                "chunk_id": resolved_chunk_id,
                 "document_code": chunk_doc_code,
                 "policy_code": result.get("policy_code"),
                 "title": title,
                 "content": result.get("content"),
                 "chunk_index": result.get("chunk_index"),
                 "distance": result.get("distance"),
+                "keyword_score": result.get("keyword_score"),
+                "rrf_score": result.get("rrf_score"),
                 "matches_document_code": (
                     matches_doc if expected_document_code else None
+                ),
+                "matches_expected_chunk_id": (
+                    (resolved_chunk_id in relevant_set) if relevant_set else None
                 ),
                 "term_coverage": score["term_coverage"],
                 "matched_terms_count": score["matched_terms_count"],
@@ -290,23 +148,16 @@ def evaluate_question_results(
         "content_hit": first_match_rank is not None,
         "combined_content_hit": combined_score["is_match"],
         "combined_missing_numbers": combined_score["missing_numbers"],
+        "expected_chunk_ids": id_metrics["expected_chunk_ids"],
+        "recall_at_k": id_metrics["recall_at_k"],
+        "reciprocal_rank": id_metrics["reciprocal_rank"],
+        "ndcg_at_k": id_metrics["ndcg_at_k"],
         "matches": per_chunk_matches,
     }
 
 
-# ---------------------------------------------------------------------------
-# Aggregate metric calculation (separate from matching logic)
-# ---------------------------------------------------------------------------
-
-
 def _summarize_group(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Turn a list of scored questions into summary numbers.
-
-    We reuse this helper for overall metrics as well as per-document and
-    per-category breakdowns so all groups are calculated the exact same way.
-
-    Returns rates and averages rounded to 4 decimal places.
-    """
+    """Summarize per-question scores into overall or grouped metrics."""
     count = len(items)
     if count == 0:
         return {
@@ -317,6 +168,10 @@ def _summarize_group(items: list[dict[str, Any]]) -> dict[str, Any]:
             "mean_combined_term_coverage": 0.0,
             "mean_reciprocal_first_match_rank": 0.0,
             "zero_result_rate": 0.0,
+            "id_eval_count": 0,
+            "recall_at_k": None,
+            "mrr": None,
+            "ndcg_at_k": None,
         }
 
     content_hits = sum(1 for item in items if item["content_hit"])
@@ -329,6 +184,24 @@ def _summarize_group(items: list[dict[str, Any]]) -> dict[str, Any]:
     )
     zero_results = sum(1 for item in items if item["result_count"] == 0)
 
+    id_items = [item for item in items if item.get("recall_at_k") is not None]
+    id_eval_count = len(id_items)
+    recall_at_k = (
+        round(sum(item["recall_at_k"] for item in id_items) / id_eval_count, 4)
+        if id_eval_count
+        else None
+    )
+    mrr = (
+        round(sum(item["reciprocal_rank"] for item in id_items) / id_eval_count, 4)
+        if id_eval_count
+        else None
+    )
+    ndcg_at_k = (
+        round(sum(item["ndcg_at_k"] for item in id_items) / id_eval_count, 4)
+        if id_eval_count
+        else None
+    )
+
     return {
         "count": count,
         "content_hit_rate": round(content_hits / count, 4),
@@ -337,19 +210,15 @@ def _summarize_group(items: list[dict[str, Any]]) -> dict[str, Any]:
         "mean_combined_term_coverage": round(combined_cov_sum / count, 4),
         "mean_reciprocal_first_match_rank": round(rr_sum / count, 4),
         "zero_result_rate": round(zero_results / count, 4),
+        "id_eval_count": id_eval_count,
+        "recall_at_k": recall_at_k,
+        "mrr": mrr,
+        "ndcg_at_k": ndcg_at_k,
     }
 
 
 def compute_aggregate_metrics(question_results: list[dict[str, Any]]) -> dict[str, Any]:
-    """Combine all per-question results into overall, document, and category metrics.
-
-    We keep this separate from the matching functions so we can later swap out
-    the matching strategy (for example, adding an LLM judge) without rewriting
-    how overall scores are summarized.
-
-    Returns a dictionary labeled as metric_kind="content_matching" so callers
-    never confuse these scores with ID-based Recall@K or Precision@K.
-    """
+    """Aggregate per-question results into overall, document, and category metrics."""
     overall = _summarize_group(question_results)
 
     doc_eval_items = [
@@ -374,14 +243,24 @@ def compute_aggregate_metrics(question_results: list[dict[str, Any]]) -> dict[st
         category = item.get("category") or "unspecified"
         by_category[category].append(item)
 
+    metric_kind = (
+        "content_matching_and_id_ranking"
+        if overall["id_eval_count"] > 0
+        else "content_matching"
+    )
+
     return {
-        "metric_kind": "content_matching",
+        "metric_kind": metric_kind,
         "total_questions": overall["count"],
         "content_hit_rate": overall["content_hit_rate"],
         "combined_coverage_hit_rate": overall["combined_coverage_hit_rate"],
         "mean_best_term_coverage": overall["mean_best_term_coverage"],
         "mean_combined_term_coverage": overall["mean_combined_term_coverage"],
         "mean_reciprocal_first_match_rank": overall["mean_reciprocal_first_match_rank"],
+        "id_eval_count": overall["id_eval_count"],
+        "recall_at_k": overall["recall_at_k"],
+        "mrr": overall["mrr"],
+        "ndcg_at_k": overall["ndcg_at_k"],
         "document_code_hit_rate": doc_hit_rate,
         "zero_result_rate": overall["zero_result_rate"],
         "by_document_code": {
