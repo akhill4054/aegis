@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ApiError } from '@/lib/api-client'
-import type { FeedbackRequest } from '@/types'
-import { streamChat, submitFeedback } from './api'
+import type { FeedbackRequest, SessionSummary } from '@/types'
+import { getSessionMessages, listSessions, streamChat, submitFeedback } from './api'
 import type { ChatMessage } from './types'
 
 function createMessageId(): string {
@@ -12,17 +12,115 @@ function createMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    return err.detail
+  }
+  if (err instanceof Error) {
+    return err.message
+  }
+  return fallback
+}
+
 export function useChat() {
+  const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
-  const abortControllerRef = useRef<AbortController | null>(null)
+  const [isLoadingSessions, setIsLoadingSessions] = useState(false)
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false)
+  const [sessionsError, setSessionsError] = useState<string | null>(null)
+  const [historyError, setHistoryError] = useState<string | null>(null)
 
-  useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort()
+  const streamAbortRef = useRef<AbortController | null>(null)
+  const historyAbortRef = useRef<AbortController | null>(null)
+  const sessionsAbortRef = useRef<AbortController | null>(null)
+
+  const refreshSessions = useCallback(async () => {
+    sessionsAbortRef.current?.abort()
+    const controller = new AbortController()
+    sessionsAbortRef.current = controller
+
+    setIsLoadingSessions(true)
+    setSessionsError(null)
+    try {
+      const response = await listSessions(controller.signal)
+      if (!controller.signal.aborted) {
+        setSessions(response.sessions)
+      }
+    } catch (err) {
+      if (controller.signal.aborted) {
+        return
+      }
+      setSessionsError(getErrorMessage(err, 'Unable to load sessions.'))
+    } finally {
+      if (sessionsAbortRef.current === controller) {
+        sessionsAbortRef.current = null
+        setIsLoadingSessions(false)
+      }
     }
   }, [])
+
+  useEffect(() => {
+    void refreshSessions()
+    return () => {
+      streamAbortRef.current?.abort()
+      historyAbortRef.current?.abort()
+      sessionsAbortRef.current?.abort()
+    }
+  }, [refreshSessions])
+
+  const selectSession = useCallback(
+    async (targetSessionId: string) => {
+      if (targetSessionId === sessionId && !historyError) {
+        return
+      }
+
+      streamAbortRef.current?.abort()
+      streamAbortRef.current = null
+      historyAbortRef.current?.abort()
+
+      const controller = new AbortController()
+      historyAbortRef.current = controller
+
+      setIsStreaming(false)
+      setSessionId(targetSessionId)
+      setMessages([])
+      setHistoryError(null)
+      setIsLoadingMessages(true)
+
+      try {
+        const response = await getSessionMessages(targetSessionId, {
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted) {
+          return
+        }
+        setMessages(
+          response.messages.map((msg) => ({
+            id: msg.event_id || createMessageId(),
+            role: msg.role,
+            content: msg.content,
+            interactionId: msg.interaction_id,
+            status: 'complete',
+          })),
+        )
+      } catch (err) {
+        if (controller.signal.aborted) {
+          return
+        }
+        setHistoryError(
+          getErrorMessage(err, 'Unable to load session messages.'),
+        )
+      } finally {
+        if (historyAbortRef.current === controller) {
+          historyAbortRef.current = null
+          setIsLoadingMessages(false)
+        }
+      }
+    },
+    [historyError, sessionId],
+  )
 
   const updateAssistantMessage = useCallback(
     (assistantId: string, updater: (msg: ChatMessage) => ChatMessage) => {
@@ -36,9 +134,11 @@ export function useChat() {
   const sendMessage = useCallback(
     async (rawText: string) => {
       const content = rawText.trim()
-      if (!content || isStreaming) {
+      if (!content || isStreaming || isLoadingMessages) {
         return
       }
+
+      setHistoryError(null)
 
       const userMessage: ChatMessage = {
         id: createMessageId(),
@@ -59,8 +159,9 @@ export function useChat() {
       setIsStreaming(true)
 
       const controller = new AbortController()
-      abortControllerRef.current = controller
+      streamAbortRef.current = controller
       let receivedTerminalEvent = false
+      let activeSessionId = sessionId
 
       try {
         await streamChat({
@@ -72,6 +173,7 @@ export function useChat() {
           onEvent: (evt) => {
             switch (evt.event) {
               case 'start':
+                activeSessionId = evt.session_id
                 setSessionId(evt.session_id)
                 updateAssistantMessage(assistantId, (msg) => ({
                   ...msg,
@@ -88,6 +190,7 @@ export function useChat() {
                 break
               case 'complete':
                 receivedTerminalEvent = true
+                activeSessionId = evt.session_id
                 setSessionId(evt.session_id)
                 updateAssistantMessage(assistantId, (msg) => ({
                   ...msg,
@@ -123,6 +226,10 @@ export function useChat() {
             error: 'The response ended unexpectedly. Please try again.',
           }))
         }
+
+        if (activeSessionId && !controller.signal.aborted) {
+          void refreshSessions()
+        }
       } catch (err) {
         if (controller.signal.aborted) {
           updateAssistantMessage(assistantId, (msg) => ({
@@ -134,39 +241,39 @@ export function useChat() {
           return
         }
 
-        const errorMessage =
-          err instanceof ApiError
-            ? err.detail
-            : err instanceof Error
-              ? err.message
-              : 'Unable to send your message. Please try again.'
-
         updateAssistantMessage(assistantId, (msg) => ({
           ...msg,
           status: 'error',
           stage: undefined,
           stageMessage: undefined,
-          error: errorMessage,
+          error: getErrorMessage(
+            err,
+            'Unable to send your message. Please try again.',
+          ),
         }))
       } finally {
-        if (abortControllerRef.current === controller) {
-          abortControllerRef.current = null
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null
         }
         setIsStreaming(false)
       }
     },
-    [isStreaming, sessionId, updateAssistantMessage],
+    [isLoadingMessages, isStreaming, refreshSessions, sessionId, updateAssistantMessage],
   )
 
   const stopStreaming = useCallback(() => {
-    abortControllerRef.current?.abort()
+    streamAbortRef.current?.abort()
   }, [])
 
   const startNewChat = useCallback(() => {
-    abortControllerRef.current?.abort()
-    abortControllerRef.current = null
+    streamAbortRef.current?.abort()
+    streamAbortRef.current = null
+    historyAbortRef.current?.abort()
+    historyAbortRef.current = null
     setMessages([])
     setSessionId(null)
+    setHistoryError(null)
+    setIsLoadingMessages(false)
     setIsStreaming(false)
   }, [])
 
@@ -183,8 +290,16 @@ export function useChat() {
   )
 
   return {
+    sessions,
+    sessionId,
     messages,
     isStreaming,
+    isLoadingSessions,
+    isLoadingMessages,
+    sessionsError,
+    historyError,
+    refreshSessions,
+    selectSession,
     sendMessage,
     stopStreaming,
     startNewChat,

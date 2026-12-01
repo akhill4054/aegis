@@ -13,4 +13,8 @@ export type {
   FeedbackResponse,
   FeedbackValue,
   HealthResponse,
+  SessionListResponse,
+  SessionMessage,
+  SessionMessagesResponse,
+  SessionSummary,
 } from './api'

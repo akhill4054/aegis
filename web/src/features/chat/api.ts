@@ -5,9 +5,12 @@ import type {
   ChatStreamEvent,
   FeedbackRequest,
   FeedbackResponse,
+  SessionListResponse,
+  SessionMessagesResponse,
 } from '@/types'
 
 const CHAT_ENDPOINT = '/chat'
+const SESSIONS_ENDPOINT = '/sessions'
 
 export interface StreamChatOptions {
   request: Omit<ChatRequest, 'stream'>
@@ -56,4 +59,41 @@ export async function submitFeedback(
       body: JSON.stringify(request),
     },
   )
+}
+
+export async function listSessions(
+  signal?: AbortSignal,
+): Promise<SessionListResponse> {
+  return apiFetch<SessionListResponse>(SESSIONS_ENDPOINT, {
+    method: 'GET',
+    requiresAuth: true,
+    signal,
+  })
+}
+
+export interface GetSessionMessagesOptions {
+  limit?: number
+  offset?: number
+  signal?: AbortSignal
+}
+
+export async function getSessionMessages(
+  sessionId: string,
+  options: GetSessionMessagesOptions = {},
+): Promise<SessionMessagesResponse> {
+  const params = new URLSearchParams()
+  if (options.limit !== undefined) {
+    params.set('limit', String(options.limit))
+  }
+  if (options.offset !== undefined) {
+    params.set('offset', String(options.offset))
+  }
+  const query = params.toString()
+  const path = `${SESSIONS_ENDPOINT}/${encodeURIComponent(sessionId)}/messages${query ? `?${query}` : ''}`
+
+  return apiFetch<SessionMessagesResponse>(path, {
+    method: 'GET',
+    requiresAuth: true,
+    signal: options.signal,
+  })
 }

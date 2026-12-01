@@ -83,3 +83,28 @@ export interface FeedbackResponse {
   reason_code?: FeedbackReasonCode
   comment?: string
 }
+
+export interface SessionSummary {
+  session_id: string
+  last_update_time: string
+}
+
+export interface SessionListResponse {
+  sessions: SessionSummary[]
+  count: number
+}
+
+export interface SessionMessage {
+  event_id: string
+  interaction_id?: string
+  role: 'user' | 'assistant'
+  content: string
+  validator_decision?: string
+  timestamp: string
+}
+
+export interface SessionMessagesResponse {
+  session_id: string
+  messages: SessionMessage[]
+  count: number
+}
