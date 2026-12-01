@@ -4,6 +4,8 @@ A zero-trust, AI-powered banking assistant built with Go and Google ADK. It uses
 
 The system retrieves relevant banking policies and uses a multi-agent loop to generate and validate responses. It maintains audit logs for traceability and supports buffered and SSE-based streaming responses.
 
+See the [CI/CD runbook](docs/ci-cd.md) for GitHub setup, releases and rollback, and the [infrastructure guide](docs/infrastructure.md) for Terraform and Cloud Run configuration.
+
 ## Project Structure
 
 ```text
