@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 
@@ -24,15 +23,13 @@ import (
 )
 
 const (
-	defaultTopK  = 3
-	maxLineBytes = 10 * 1024 * 1024
-)
+	defaultTopK = 3
 
-type datasetItem struct {
-	ID           string `json:"id"`
-	DocumentCode string `json:"document_code"`
-	Question     string `json:"question"`
-}
+	modeSemantic = "semantic"
+	modeKeyword  = "keyword"
+	modeHybrid   = "hybrid"
+	modeAll      = "all"
+)
 
 type searchResultOutput struct {
 	DocumentID       int64          `json:"document_id"`
@@ -45,11 +42,13 @@ type searchResultOutput struct {
 	Content          string         `json:"content"`
 	Metadata         map[string]any `json:"metadata"`
 	Distance         float64        `json:"distance"`
+	KeywordScore     float64        `json:"keyword_score,omitempty"`
 	RRFScore         float64        `json:"rrf_score,omitempty"`
 }
 
 type searchOutputLine struct {
 	ID           string               `json:"id"`
+	Mode         string               `json:"mode,omitempty"`
 	Question     string               `json:"question"`
 	SearchResult []searchResultOutput `json:"search_result"`
 }
@@ -60,12 +59,14 @@ func main() {
 		topK         int
 		outputPath   string
 		filterIDsRaw string
+		mode         string
 	)
 
 	flag.StringVar(&datasetPath, "dataset", "", "path to input evaluation JSONL dataset")
 	flag.IntVar(&topK, "top-k", defaultTopK, "number of top policy chunks to retrieve per question")
-	flag.StringVar(&outputPath, "output", "", "optional output JSONL path (default: <eval_dir>/output/<dataset_name>)")
+	flag.StringVar(&outputPath, "output", "", "optional output JSONL path (default: <eval_dir>/output/<dataset_name>; for -mode all, mode suffix is inserted before extension)")
 	flag.StringVar(&filterIDsRaw, "filter-ids-raw", "", "comma-separated question IDs to evaluate")
+	flag.StringVar(&mode, "mode", modeHybrid, "retrieval mode: semantic, keyword, hybrid, or all")
 	flag.Parse()
 
 	cfg, err := config.Load()
@@ -76,6 +77,14 @@ func main() {
 	}
 
 	platform.SetupLogging(cfg.LogLevel, false)
+
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	modes, err := resolveModes(mode)
+	if err != nil {
+		slog.Error("Invalid -mode flag", "mode", mode, "error", err)
+		flag.Usage()
+		os.Exit(2)
+	}
 
 	if strings.TrimSpace(datasetPath) == "" {
 		slog.Error("Missing required -dataset flag")
@@ -99,9 +108,20 @@ func main() {
 	defer stop()
 
 	filterIDs := parseFilterIDs(filterIDsRaw)
-	if err := run(ctx, cfg, datasetPath, outputPath, topK, filterIDs); err != nil {
+	if err := run(ctx, cfg, datasetPath, outputPath, topK, filterIDs, modes); err != nil {
 		slog.Error("Evaluation search script failed", "error", err)
 		os.Exit(1)
+	}
+}
+
+func resolveModes(mode string) ([]string, error) {
+	switch mode {
+	case modeSemantic, modeKeyword, modeHybrid:
+		return []string{mode}, nil
+	case modeAll:
+		return []string{modeSemantic, modeKeyword, modeHybrid}, nil
+	default:
+		return nil, fmt.Errorf("must be one of: %s, %s, %s, %s", modeSemantic, modeKeyword, modeHybrid, modeAll)
 	}
 }
 
@@ -112,6 +132,7 @@ func run(
 	outputPath string,
 	topK int,
 	filterIDs map[string]struct{},
+	modes []string,
 ) error {
 	items, invalidLines, err := loadDataset(datasetPath)
 	if err != nil {
@@ -130,9 +151,11 @@ func run(
 		return fmt.Errorf("no valid dataset questions found in %q (invalid lines: %d)", datasetPath, invalidLines)
 	}
 
+	multiMode := len(modes) > 1
 	slog.Info("Starting evaluation retrieval search",
 		"dataset", datasetPath,
 		"output", outputPath,
+		"modes", modes,
 		"question_count", len(items),
 		"invalid_lines", invalidLines,
 		"top_k", topK,
@@ -144,78 +167,146 @@ func run(
 	}
 	defer pool.Close()
 
-	embedder, err := embeddings.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
-	if err != nil {
-		return fmt.Errorf("initialize embedder: %w", err)
+	needsSemantic := false
+	needsHybrid := false
+	for _, m := range modes {
+		if m == modeSemantic {
+			needsSemantic = true
+		}
+		if m == modeHybrid {
+			needsHybrid = true
+		}
 	}
 
-	knowledgeService := search.NewKnowledgeService(
-		searchrepo.NewKnowledgeRepository(pool),
-		nil,
-		embedder,
-		cfg.PolicyMaxDistance,
-	)
+	var embedder *embeddings.Embedder
+	var knowledgeService *search.KnowledgeService
+	if needsSemantic || needsHybrid {
+		embedder, err = embeddings.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+		if err != nil {
+			return fmt.Errorf("initialize embedder: %w", err)
+		}
+	}
+	if needsHybrid {
+		knowledgeService = search.NewKnowledgeService(
+			searchrepo.NewKnowledgeRepository(pool),
+			nil,
+			embedder,
+			cfg.PolicyMaxDistance,
+		)
+	}
 
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
-	outFile, err := os.Create(outputPath)
-	if err != nil {
-		return fmt.Errorf("create output file %q: %w", outputPath, err)
-	}
-	defer outFile.Close()
 
-	writer := bufio.NewWriter(outFile)
+	files := make(map[string]*os.File, len(modes))
+	writers := make(map[string]*bufio.Writer, len(modes))
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+
+	for _, m := range modes {
+		path := modeOutputPath(outputPath, m, multiMode)
+		f, err := os.Create(path)
+		if err != nil {
+			return fmt.Errorf("create output file %q: %w", path, err)
+		}
+		files[m] = f
+		writers[m] = bufio.NewWriter(f)
+	}
+
 	succeeded := 0
 	failed := 0
 
 	for i, item := range items {
 		opts := searchmodels.SearchOptions{TopK: topK}
 
-		results, err := knowledgeService.SearchPolicies(ctx, item.Question, opts)
-		if err != nil {
-			failed++
-			slog.Error("Search failed for question",
-				"question_id", item.ID,
-				"index", i+1,
-				"total", len(items),
-				"error", err,
-			)
-			continue
+		var queryEmbedding []float64
+		if needsSemantic {
+			queryEmbedding, err = embedder.EmbedText(ctx, item.Question)
+			if err != nil {
+				failed++
+				slog.Error("Failed to embed question",
+					"question_id", item.ID,
+					"index", i+1,
+					"total", len(items),
+					"error", err,
+				)
+				continue
+			}
 		}
 
-		outLine := searchOutputLine{
-			ID:           item.ID,
-			Question:     item.Question,
-			SearchResult: mapSearchResults(results),
-		}
-		encoded, err := json.Marshal(outLine)
-		if err != nil {
-			failed++
-			slog.Error("Failed to marshal search result", "question_id", item.ID, "error", err)
-			continue
-		}
-		if _, err := writer.Write(encoded); err != nil {
-			return fmt.Errorf("write output line for %q: %w", item.ID, err)
-		}
-		if err := writer.WriteByte('\n'); err != nil {
-			return fmt.Errorf("write newline for %q: %w", item.ID, err)
+		questionFailed := false
+		for _, m := range modes {
+			var mapped []searchResultOutput
+			switch m {
+			case modeSemantic:
+				mapped, err = searchSemanticOnly(ctx, pool, queryEmbedding, cfg.PolicyMaxDistance, opts)
+			case modeKeyword:
+				mapped, err = searchKeywordOnly(ctx, pool, item.Question, opts)
+			case modeHybrid:
+				var results []searchmodels.PolicySearchResult
+				results, err = knowledgeService.SearchPolicies(ctx, item.Question, opts)
+				if err == nil {
+					mapped = mapSearchResults(results)
+				}
+			}
+			if err != nil {
+				questionFailed = true
+				slog.Error("Search failed for question",
+					"mode", m,
+					"question_id", item.ID,
+					"index", i+1,
+					"total", len(items),
+					"error", err,
+				)
+				continue
+			}
+
+			outLine := searchOutputLine{
+				ID:           item.ID,
+				Mode:         m,
+				Question:     item.Question,
+				SearchResult: mapped,
+			}
+			encoded, err := json.Marshal(outLine)
+			if err != nil {
+				questionFailed = true
+				slog.Error("Failed to marshal search result", "mode", m, "question_id", item.ID, "error", err)
+				continue
+			}
+			w := writers[m]
+			if _, err := w.Write(encoded); err != nil {
+				return fmt.Errorf("write output line for %q (%s): %w", item.ID, m, err)
+			}
+			if err := w.WriteByte('\n'); err != nil {
+				return fmt.Errorf("write newline for %q (%s): %w", item.ID, m, err)
+			}
 		}
 
+		if questionFailed {
+			failed++
+			continue
+		}
 		succeeded++
 		slog.Info("Searched question",
 			"question_id", item.ID,
 			"index", i+1,
 			"total", len(items),
-			"result_count", len(results),
+			"modes", modes,
 		)
 	}
 
-	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("flush output file %q: %w", outputPath, err)
+	for _, m := range modes {
+		if err := writers[m].Flush(); err != nil {
+			return fmt.Errorf("flush output file for mode %q: %w", m, err)
+		}
 	}
 
 	slog.Info("Evaluation retrieval search finished",
+		"modes", modes,
 		"output", outputPath,
 		"succeeded", succeeded,
 		"failed", failed,
@@ -226,116 +317,4 @@ func run(
 		return fmt.Errorf("%d of %d search queries failed", failed, len(items))
 	}
 	return nil
-}
-
-func defaultOutputPath(datasetPath string) (string, error) {
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("resolve script directory")
-	}
-	scriptDir := filepath.Dir(filename)
-	parentDir := filepath.Dir(scriptDir)
-	return filepath.Join(parentDir, "output", filepath.Base(datasetPath)), nil
-}
-
-func parseFilterIDs(raw string) map[string]struct{} {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	ids := make(map[string]struct{})
-	for _, part := range strings.Split(raw, ",") {
-		if id := strings.TrimSpace(part); id != "" {
-			ids[id] = struct{}{}
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	return ids
-}
-
-func loadDataset(path string) ([]datasetItem, int, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), maxLineBytes)
-
-	items := make([]datasetItem, 0)
-	invalidLines := 0
-	lineNum := 0
-
-	for scanner.Scan() {
-		lineNum++
-		line := strings.TrimSpace(scanner.Text())
-		// Strip UTF-8 BOM if present on the first line.
-		if lineNum == 1 {
-			line = strings.TrimPrefix(line, "\ufeff")
-			line = strings.TrimSpace(line)
-		}
-		if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		var item datasetItem
-		if err := json.Unmarshal([]byte(line), &item); err != nil {
-			invalidLines++
-			slog.Warn("Skipping invalid dataset JSONL line", "line_number", lineNum, "error", err)
-			continue
-		}
-
-		item.ID = strings.TrimSpace(item.ID)
-		item.DocumentCode = strings.TrimSpace(item.DocumentCode)
-		item.Question = strings.TrimSpace(item.Question)
-
-		if item.ID == "" {
-			item.ID = fmt.Sprintf("line-%d", lineNum)
-		}
-		if item.Question == "" {
-			invalidLines++
-			slog.Warn("Skipping dataset line with empty question", "line_number", lineNum, "question_id", item.ID)
-			continue
-		}
-
-		items = append(items, item)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, invalidLines, err
-	}
-
-	return items, invalidLines, nil
-}
-
-func mapSearchResults(results []searchmodels.PolicySearchResult) []searchResultOutput {
-	out := make([]searchResultOutput, len(results))
-	for i, res := range results {
-		out[i] = searchResultOutput{
-			DocumentID:       res.DocumentID,
-			DocumentCode:     res.DocumentCode,
-			DocumentMetadata: res.DocumentMetadata,
-			ChunkID:          res.ChunkID,
-			ChunkIndex:       res.ChunkIndex,
-			Title:            stringFromMeta(res.Metadata, "title"),
-			PolicyCode:       stringFromMeta(res.Metadata, "policy_code"),
-			Content:          res.Content,
-			Metadata:         res.Metadata,
-			Distance:         res.Distance,
-			RRFScore:         res.RRFScore,
-		}
-	}
-	return out
-}
-
-func stringFromMeta(meta map[string]any, key string) string {
-	if meta == nil {
-		return ""
-	}
-	val, ok := meta[key].(string)
-	if !ok {
-		return ""
-	}
-	return val
 }
