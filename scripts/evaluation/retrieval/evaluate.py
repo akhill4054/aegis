@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
 from pathlib import Path
 from typing import Any
 
+import structlog
 from structlog.stdlib import get_logger
 
 from scripts.evaluation.retrieval.metrics import (
@@ -433,7 +436,35 @@ def _print_report(
     _print_group_metrics("By Category", metrics["by_category"])
 
 
+def _configure_logging() -> None:
+    level_name = os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO"
+    level = getattr(logging, level_name, logging.INFO)
+    app_env = os.getenv("APP_ENV", "local").strip().lower()
+    use_json = app_env not in ("", "local", "dev", "development")
+
+    logging.basicConfig(level=level, format="%(message)s")
+    renderer = (
+        structlog.processors.JSONRenderer()
+        if use_json
+        else structlog.dev.ConsoleRenderer()
+    )
+    structlog.configure(
+        processors=[
+            structlog.stdlib.filter_by_level,
+            structlog.stdlib.add_log_level,
+            structlog.processors.TimeStamper(fmt="iso", utc=True),
+            structlog.processors.StackInfoRenderer(),
+            structlog.processors.format_exc_info,
+            renderer,
+        ],
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        wrapper_class=structlog.stdlib.BoundLogger,
+        cache_logger_on_first_use=True,
+    )
+
+
 def main() -> int:
+    _configure_logging()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "dataset",

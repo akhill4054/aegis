@@ -39,12 +39,12 @@ type chunkLine struct {
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
-		platform.SetupLogging("INFO", false)
+		platform.SetupLogging(os.Getenv("LOG_LEVEL"), platform.UseJSONLogs(os.Getenv("APP_ENV")))
 		slog.Error("Failed to load configuration", "error", err)
 		os.Exit(1)
 	}
 
-	platform.SetupLogging(cfg.LogLevel, false)
+	platform.SetupLogging(cfg.LogLevel, platform.UseJSONLogs(cfg.AppEnv))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
