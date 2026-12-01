@@ -8,6 +8,8 @@ Usage: $(basename "$0") [dataset_jsonl] [options]
 Options:
   --top-k <n>                  Number of top policy chunks to retrieve (default: 3)
   --threshold <float>          Fact-token coverage threshold in (0, 1] (default: 0.5)
+  --mode <mode>                Retrieval mode: semantic, keyword, hybrid, or all (default: hybrid)
+  --compare                    Run semantic, keyword, and hybrid together and print side-by-side comparison
   --filter-ids-raw <ids>       Comma-separated question IDs to evaluate
   --inspect-eval               Show detailed match retrieval log in Python evaluator
   --search-output <path>       Optional path for Go search results JSONL
@@ -20,6 +22,8 @@ EOF
 DATASET=""
 TOP_K="3"
 THRESHOLD=""
+MODE="hybrid"
+COMPARE=false
 FILTER_IDS_RAW=""
 INSPECT_EVAL=false
 SEARCH_OUTPUT=""
@@ -36,6 +40,16 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "Error: --threshold requires a value." >&2; usage; }
             THRESHOLD="$2"
             shift 2
+            ;;
+        --mode)
+            [[ $# -ge 2 ]] || { echo "Error: --mode requires a value." >&2; usage; }
+            MODE="$2"
+            shift 2
+            ;;
+        --compare)
+            COMPARE=true
+            MODE="all"
+            shift
             ;;
         --filter-ids-raw)
             [[ $# -ge 2 ]] || { echo "Error: --filter-ids-raw requires a value." >&2; usage; }
@@ -102,16 +116,47 @@ else
     PYTHON_BIN="python3"
 fi
 
+if [[ "$MODE" == "all" ]]; then
+    COMPARE=true
+fi
+
+if [[ "$COMPARE" == true ]]; then
+    SEARCH_DIR="$(dirname "$SEARCH_OUTPUT")"
+    SEARCH_BASE="$(basename "$SEARCH_OUTPUT")"
+    if [[ "$SEARCH_BASE" == *.* ]]; then
+        SEARCH_STEM="${SEARCH_BASE%.*}"
+        SEARCH_EXT=".${SEARCH_BASE##*.}"
+    else
+        SEARCH_STEM="$SEARCH_BASE"
+        SEARCH_EXT=".jsonl"
+    fi
+    SEMANTIC_OUTPUT="$SEARCH_DIR/${SEARCH_STEM}.semantic${SEARCH_EXT}"
+    KEYWORD_OUTPUT="$SEARCH_DIR/${SEARCH_STEM}.keyword${SEARCH_EXT}"
+    HYBRID_OUTPUT="$SEARCH_DIR/${SEARCH_STEM}.hybrid${SEARCH_EXT}"
+fi
+
 GO_ARGS=(
     "-dataset" "$DATASET_ABS"
     "-top-k" "$TOP_K"
+    "-mode" "$MODE"
     "-output" "$SEARCH_OUTPUT"
 )
-PY_ARGS=(
-    "$DATASET_ABS"
-    "--search-results" "$SEARCH_OUTPUT"
-    "--top-k" "$TOP_K"
-)
+if [[ "$COMPARE" == true ]]; then
+    PY_ARGS=(
+        "$DATASET_ABS"
+        "--compare-results"
+        "semantic=$SEMANTIC_OUTPUT"
+        "keyword=$KEYWORD_OUTPUT"
+        "hybrid=$HYBRID_OUTPUT"
+        "--top-k" "$TOP_K"
+    )
+else
+    PY_ARGS=(
+        "$DATASET_ABS"
+        "--search-results" "$SEARCH_OUTPUT"
+        "--top-k" "$TOP_K"
+    )
+fi
 
 if [[ -n "$FILTER_IDS_RAW" ]]; then
     GO_ARGS+=("-filter-ids-raw" "$FILTER_IDS_RAW")
@@ -129,6 +174,7 @@ fi
 
 echo "==> Starting retrieval evaluation pipeline"
 echo "    Dataset         : $DATASET_ABS"
+echo "    Mode            : $MODE"
 echo "    Search output   : $SEARCH_OUTPUT"
 echo "    Top K           : $TOP_K"
 echo "    Python runtime  : $PYTHON_BIN"
@@ -138,7 +184,7 @@ cd "$REPO_ROOT"
 
 echo ""
 echo "==> Step 1/2: Running Go retrieval search (scripts/evaluation/search)..."
-go run "$SCRIPT_DIR/search/main.go" "${GO_ARGS[@]}"
+go run "$SCRIPT_DIR/search" "${GO_ARGS[@]}"
 echo "==> Step 1/2 complete: Search results written to $SEARCH_OUTPUT"
 
 echo ""

@@ -40,6 +40,20 @@ def _clean_optional_field(value: Any) -> str | None:
     return cleaned or None
 
 
+def _clean_expected_chunk_ids(value: Any) -> list[str]:
+    """Normalize optional expected_chunk_ids into a list of trimmed strings."""
+    if not isinstance(value, list):
+        return []
+    cleaned: list[str] = []
+    for entry in value:
+        if entry is None:
+            continue
+        text = str(entry).strip()
+        if text:
+            cleaned.append(text)
+    return cleaned
+
+
 def _parse_filter_ids(raw: str | None) -> set[str] | None:
     """Parse a comma-separated ID filter string into a set of exact IDs."""
     if raw is None:
@@ -110,6 +124,9 @@ def load_dataset(path: Path) -> tuple[list[dict[str, Any]], int]:
                     "question": record["question"].strip(),
                     "expected_answer": record["expected_answer"].strip(),
                     "category": _clean_optional_field(record.get("category")),
+                    "expected_chunk_ids": _clean_expected_chunk_ids(
+                        record.get("expected_chunk_ids")
+                    ),
                 }
             )
 
@@ -169,15 +186,166 @@ def load_search_results(path: Path) -> tuple[dict[str, list[dict[str, Any]]], in
     return results_by_id, invalid_lines
 
 
+def _fmt_metric(value: float | None) -> str:
+    return f"{value:.4f}" if value is not None else "n/a"
+
+
 def _print_group_metrics(title: str, groups: dict[str, dict[str, Any]]) -> None:
     print(f"\n{title}:")
     for key, group in groups.items():
+        id_suffix = ""
+        if group.get("id_eval_count", 0) > 0:
+            id_suffix = (
+                f", recall@k={_fmt_metric(group['recall_at_k'])}"
+                f", mrr={_fmt_metric(group['mrr'])}"
+                f", ndcg@k={_fmt_metric(group['ndcg_at_k'])}"
+                f" (id_n={group['id_eval_count']})"
+            )
         print(
             f"  {key}: n={group['count']}, "
             f"hit_rate={group['content_hit_rate']:.4f}, "
             f"best_cov={group['mean_best_term_coverage']:.4f}, "
             f"combined_cov={group['mean_combined_term_coverage']:.4f}"
+            f"{id_suffix}"
         )
+
+
+def _print_comparison_report(
+    mode_metrics: dict[str, dict[str, Any]],
+    *,
+    top_k: int,
+    threshold: float,
+) -> None:
+    modes = list(mode_metrics.keys())
+    print(
+        f"\nThree-Way Retrieval Comparison "
+        f"(top_k={top_k}, threshold={threshold:.2f})"
+    )
+
+    col_width = 12
+    header = f"{'Metric':<34}" + "".join(f"{m:>{col_width}}" for m in modes)
+    print("\n" + header)
+    print("-" * len(header))
+
+    rows = [
+        ("total_questions", "int"),
+        ("content_hit_rate", "float"),
+        ("combined_coverage_hit_rate", "float"),
+        ("mean_best_term_coverage", "float"),
+        ("mean_combined_term_coverage", "float"),
+        ("mean_reciprocal_first_match_rank", "float"),
+        ("document_code_hit_rate", "float"),
+        ("zero_result_rate", "float"),
+        ("id_eval_count", "int"),
+        (f"recall@{top_k}", "recall_at_k"),
+        ("mrr", "float"),
+        (f"ndcg@{top_k}", "ndcg_at_k"),
+    ]
+    for label, kind in rows:
+        key = label if kind in ("int", "float") else kind
+        cells = []
+        for m in modes:
+            val = mode_metrics[m].get(key)
+            if kind == "int":
+                cells.append(f"{val if val is not None else 'n/a':>{col_width}}")
+            else:
+                cells.append(f"{_fmt_metric(val):>{col_width}}")
+        print(f"{label:<34}" + "".join(cells))
+
+    if any(mode_metrics[m].get("id_eval_count", 0) == 0 for m in modes):
+        print(
+            "\nNote: Recall@K, MRR, and nDCG@K are n/a where dataset rows lack "
+            "expected_chunk_ids."
+        )
+
+    categories = sorted(
+        {
+            cat
+            for m in modes
+            for cat in mode_metrics[m].get("by_category", {}).keys()
+        }
+    )
+    if categories:
+        print("\nBy Category (content_hit_rate / best_cov / recall@k / mrr / ndcg@k):")
+        for cat in categories:
+            n_val = next(
+                (
+                    mode_metrics[m]["by_category"][cat]["count"]
+                    for m in modes
+                    if cat in mode_metrics[m]["by_category"]
+                ),
+                0,
+            )
+            print(f"  {cat} (n={n_val}):")
+            for m in modes:
+                group = mode_metrics[m]["by_category"].get(cat)
+                if not group:
+                    continue
+                print(
+                    f"    {m:<10} "
+                    f"hit={group['content_hit_rate']:.4f}  "
+                    f"best_cov={group['mean_best_term_coverage']:.4f}  "
+                    f"combined_cov={group['mean_combined_term_coverage']:.4f}  "
+                    f"recall@k={_fmt_metric(group['recall_at_k'])}  "
+                    f"mrr={_fmt_metric(group['mrr'])}  "
+                    f"ndcg@k={_fmt_metric(group['ndcg_at_k'])}"
+                )
+
+
+def _evaluate_mode(
+    items: list[dict[str, Any]],
+    search_results_by_id: dict[str, list[dict[str, Any]]],
+    *,
+    top_k: int,
+    threshold: float,
+    search_results_path: Path,
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    question_results: list[dict[str, Any]] = []
+    for item in items:
+        if item["id"] not in search_results_by_id:
+            log.error(
+                "missing_search_result_for_question",
+                question_id=item["id"],
+                search_results=str(search_results_path),
+            )
+            return None
+
+        results = search_results_by_id[item["id"]]
+        scored = evaluate_question_results(
+            expected_answer=item["expected_answer"],
+            results=results,
+            expected_document_code=item["document_code"],
+            expected_chunk_ids=item["expected_chunk_ids"],
+            top_k=top_k,
+            threshold=threshold,
+        )
+        scored["id"] = item["id"]
+        scored["expected_document_code"] = item["document_code"]
+        scored["category"] = item["category"]
+        scored["question"] = item["question"]
+        scored["expected_answer"] = item["expected_answer"]
+        scored["results"] = results
+        question_results.append(scored)
+
+    return question_results, compute_aggregate_metrics(question_results)
+
+
+def _parse_compare_specs(specs: list[str]) -> list[tuple[str, Path]]:
+    parsed: list[tuple[str, Path]] = []
+    for spec in specs:
+        if "=" not in spec:
+            raise ValueError(
+                f"invalid --compare-results entry {spec!r}; expected mode=path"
+            )
+        mode, raw_path = spec.split("=", 1)
+        mode = mode.strip().lower()
+        path = Path(raw_path.strip())
+        if not mode or not str(path):
+            raise ValueError(
+                f"invalid --compare-results entry {spec!r}; expected mode=path"
+            )
+        parsed.append((mode, path))
+    return parsed
 
 
 def _print_report(
@@ -251,6 +419,10 @@ def _print_report(
     print(
         f"  Mean reciprocal first match rank: {metrics['mean_reciprocal_first_match_rank']:.4f}"
     )
+    print(f"  ID-based evaluation count:        {metrics['id_eval_count']}")
+    print(f"  Recall@{top_k}:                         {_fmt_metric(metrics['recall_at_k'])}")
+    print(f"  MRR:                              {_fmt_metric(metrics['mrr'])}")
+    print(f"  nDCG@{top_k}:                           {_fmt_metric(metrics['ndcg_at_k'])}")
     if metrics["document_code_hit_rate"] is not None:
         print(
             f"  Document code hit rate:           {metrics['document_code_hit_rate']:.4f}"
@@ -299,16 +471,19 @@ def main() -> int:
         help="path to search results JSONL produced by scripts/evaluation/search (default: scripts/evaluation/output/<dataset_name>)",
     )
     parser.add_argument(
+        "--compare-results",
+        nargs="+",
+        default=None,
+        metavar="MODE=PATH",
+        help="compare multiple search result JSONLs side-by-side (e.g. semantic=a.jsonl keyword=b.jsonl hybrid=c.jsonl)",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=None,
         help="optional path to write the full JSON evaluation report",
     )
     args = parser.parse_args()
-
-    search_results_path = args.search_results or (
-        BASE_DIR / "output" / args.dataset.name
-    )
 
     if args.top_k <= 0:
         log.error("invalid_top_k", top_k=args.top_k)
@@ -318,9 +493,6 @@ def main() -> int:
         return 2
     if not args.dataset.is_file():
         log.error("dataset_not_found", dataset=str(args.dataset))
-        return 2
-    if not search_results_path.is_file():
-        log.error("search_results_not_found", search_results=str(search_results_path))
         return 2
 
     items, invalid_lines = load_dataset(args.dataset)
@@ -340,6 +512,80 @@ def main() -> int:
                 filter_ids_raw=sorted(filter_ids),
             )
             return 2
+
+    if args.compare_results:
+        try:
+            compare_specs = _parse_compare_specs(args.compare_results)
+        except ValueError as exc:
+            log.error("invalid_compare_results", error=str(exc))
+            return 2
+
+        mode_metrics: dict[str, dict[str, Any]] = {}
+        mode_questions: dict[str, list[dict[str, Any]]] = {}
+        for mode, path in compare_specs:
+            if not path.is_file():
+                log.error("search_results_not_found", mode=mode, search_results=str(path))
+                return 2
+            results_by_id, invalid_search_lines = load_search_results(path)
+            if not results_by_id:
+                log.error(
+                    "empty_search_results",
+                    mode=mode,
+                    search_results=str(path),
+                    invalid_lines=invalid_search_lines,
+                )
+                return 2
+            evaluated = _evaluate_mode(
+                items,
+                results_by_id,
+                top_k=args.top_k,
+                threshold=args.threshold,
+                search_results_path=path,
+            )
+            if evaluated is None:
+                return 2
+            mode_questions[mode], mode_metrics[mode] = evaluated
+
+        _print_comparison_report(
+            mode_metrics,
+            top_k=args.top_k,
+            threshold=args.threshold,
+        )
+
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "config": {
+                    "dataset": str(args.dataset),
+                    "top_k": args.top_k,
+                    "threshold": args.threshold,
+                    "filter_ids_raw": (
+                        sorted(filter_ids) if filter_ids is not None else None
+                    ),
+                    "modes": list(mode_metrics.keys()),
+                },
+                "comparison": mode_metrics,
+                "modes": {
+                    mode: {
+                        "metrics": mode_metrics[mode],
+                        "questions": mode_questions[mode],
+                    }
+                    for mode in mode_metrics
+                },
+            }
+            args.output.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            log.info("evaluation_report_written", output=str(args.output))
+        return 0
+
+    search_results_path = args.search_results or (
+        BASE_DIR / "output" / args.dataset.name
+    )
+    if not search_results_path.is_file():
+        log.error("search_results_not_found", search_results=str(search_results_path))
+        return 2
 
     search_results_by_id, invalid_search_lines = load_search_results(
         search_results_path
@@ -365,40 +611,17 @@ def main() -> int:
         inspect_eval=args.inspect_eval,
     )
 
-    question_results: list[dict[str, Any]] = []
+    evaluated = _evaluate_mode(
+        items,
+        search_results_by_id,
+        top_k=args.top_k,
+        threshold=args.threshold,
+        search_results_path=search_results_path,
+    )
+    if evaluated is None:
+        return 2
+    question_results, metrics = evaluated
     failed_questions = 0
-
-    for item in items:
-        if item["id"] not in search_results_by_id:
-            failed_questions += 1
-            log.error(
-                "missing_search_result_for_question",
-                question_id=item["id"],
-                search_results=str(search_results_path),
-            )
-            return 2
-
-        results = search_results_by_id[item["id"]]
-
-        scored = evaluate_question_results(
-            expected_answer=item["expected_answer"],
-            results=results,
-            expected_document_code=item["document_code"],
-            threshold=args.threshold,
-        )
-        scored["id"] = item["id"]
-        scored["expected_document_code"] = item["document_code"]
-        scored["category"] = item["category"]
-        scored["question"] = item["question"]
-        scored["expected_answer"] = item["expected_answer"]
-        scored["results"] = results
-        question_results.append(scored)
-
-    if not question_results:
-        log.error("all_retrieval_queries_failed", failed_questions=failed_questions)
-        return 1
-
-    metrics = compute_aggregate_metrics(question_results)
     _print_report(
         question_results,
         metrics,
