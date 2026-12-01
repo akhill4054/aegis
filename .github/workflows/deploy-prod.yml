@@ -1,0 +1,128 @@
+name: Production release
+run-name: Prod ${{ inputs.mode }} · ${{ inputs.dev_run || inputs.revision }} · ${{ inputs.digest }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Copy only for bootstrap, deploy a dev release, or restore a revision
+        type: choice
+        options: [publish-only, deploy, rollback]
+        default: publish-only
+        required: true
+      digest:
+        description: Approved server image digest including sha256 prefix
+        type: string
+        required: true
+      dev_run:
+        description: Successful dev deployment run ID (promotion only)
+        type: string
+      revision:
+        description: Existing production revision name (rollback only)
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: terraform-prod
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: prod
+    defaults:
+      run:
+        shell: bash
+    env:
+      MODE: ${{ inputs.mode }}
+      DIGEST: ${{ inputs.digest }}
+      DEV_RUN: ${{ inputs.dev_run }}
+      REVISION: ${{ inputs.revision }}
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION }}
+      DEV_PROJECT: ${{ vars.DEV_GCP_PROJECT_ID }}
+      DEV_REGION: ${{ vars.DEV_GCP_REGION }}
+      ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      SERVICE: aegis-prod-server
+    steps:
+      - name: Require independent production approval and current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+          [[ "$REGION" =~ ^[a-z]+-[a-z]+[0-9]+$ ]]
+          [[ "$ACCOUNT" == "aegis-prod-deploy@$PROJECT.iam.gserviceaccount.com" ]]
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --arg actor "$GITHUB_ACTOR" '
+              any(.[]; .state == "approved" and .user.type == "User" and .user.login != $actor
+                and any(.environments[]; .name == "prod"))
+            ' > /dev/null
+          echo "IMAGE=$REGION-docker.pkg.dev/$PROJECT/aegis-prod-images/server" >> "$GITHUB_ENV"
+          case "$MODE" in
+            rollback)
+              [[ -z "$DEV_RUN" && "$REVISION" =~ ^aegis-prod-server-[a-z0-9-]+$ ]]
+              ;;
+            publish-only|deploy)
+              [[ -z "$REVISION" && "$DEV_RUN" =~ ^[1-9][0-9]*$ ]]
+              [[ "$DEV_PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+              [[ "$DEV_REGION" =~ ^[a-z]+-[a-z]+[0-9]+$ ]]
+              ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Resolve the successful dev deployment tag
+        if: inputs.mode != 'rollback'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DEV_RUN" |
+            jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.path == ".github/workflows/deploy-dev.yml" and
+                .event == "workflow_dispatch" and .conclusion == "success" and
+                .head_repository.full_name == $repo and .head_branch == "main" and
+                .display_title == ("Dev deploy at " + .head_sha)) |
+              "\(.head_sha)-\(.id)-\(.run_attempt)"')
+          [[ "$tag" =~ ^[0-9a-f]{40}-[0-9]+-[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DEV_RUN/jobs?filter=latest" |
+            jq -e 'any(.jobs[]; .conclusion == "success" and
+              any(.steps[]; .name == "Update only the server container and verify the ready revision"
+                and .conclusion == "success"))' > /dev/null
+          echo "DEV_TAG=$tag" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+
+      - name: Promote the approved image without rebuilding
+        if: inputs.mode != 'rollback'
+        run: |
+          source_image="$DEV_REGION-docker.pkg.dev/$DEV_PROJECT/aegis-dev-images/server"
+          actual=$(gcloud artifacts docker images describe "$source_image:$DEV_TAG" \
+            --project="$DEV_PROJECT" --format='value(image_summary.digest)')
+          [[ "$actual" == "$DIGEST" ]]
+          gcloud auth configure-docker "$DEV_REGION-docker.pkg.dev,$REGION-docker.pkg.dev" --quiet
+          tag="release-$GITHUB_RUN_ID"
+          docker buildx imagetools create --prefer-index=false \
+            --tag "$IMAGE:$tag" "$source_image@$DIGEST"
+          copied=$(gcloud artifacts docker images describe "$IMAGE:$tag" \
+            --project="$PROJECT" --format='value(image_summary.digest)')
+          [[ "$copied" == "$DIGEST" ]]
+          printf 'Dev run %s promoted to `%s@%s`\n' "$DEV_RUN" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify revision and switch production traffic
+        if: inputs.mode != 'publish-only'
+        run: bash .github/scripts/production-traffic.sh
