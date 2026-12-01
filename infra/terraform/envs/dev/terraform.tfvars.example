@@ -37,3 +37,6 @@ run_subnet_cidr = "10.40.0.0/24"
 #   monthly_units      = 100
 #   actual_thresholds  = [0.25, 0.5, 0.8, 1]
 # }
+
+# Enable only after the production deploy account exists and approvals are configured.
+# promotion_project_id = "YOUR_PRODUCTION_PROJECT_ID"
