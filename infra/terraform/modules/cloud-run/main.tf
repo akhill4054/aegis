@@ -172,10 +172,23 @@ resource "google_cloud_run_v2_service" "server" {
   }
 }
 
+# Keep release permissions on this service. Creation, deletion and IAM stay with operators.
+resource "google_project_iam_custom_role" "release" {
+  project = var.project_id
+  role_id = "${replace(var.name_prefix, "-", "_")}_release"
+  title   = "${var.name_prefix} Cloud Run releases"
+  permissions = [
+    "run.operations.get",
+    "run.revisions.get",
+    "run.services.get",
+    "run.services.update",
+  ]
+}
+
 resource "google_cloud_run_v2_service_iam_member" "deployer" {
   project  = var.project_id
   location = google_cloud_run_v2_service.server.location
   name     = google_cloud_run_v2_service.server.name
-  role     = "roles/run.developer"
+  role     = google_project_iam_custom_role.release.name
   member   = "serviceAccount:${var.deploy_email}"
 }
