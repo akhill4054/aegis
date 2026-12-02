@@ -119,12 +119,13 @@ resource "google_cloud_run_v2_service" "server" {
         image = var.config.proxy_digest == null ? null : "gcr.io/cloud-sql-connectors/cloud-sql-proxy@${var.config.proxy_digest}"
         args = [
           "--private-ip", "--address=127.0.0.1", "--port=5432",
+          "--lazy-refresh", # CPU can be throttled between requests.
           "--health-check", "--http-address=0.0.0.0", "--http-port=9090",
           "--structured-logs", containers.value.connection_name,
         ]
 
         resources {
-          limits   = { cpu = "1", memory = "256Mi" }
+          limits   = { cpu = "1", memory = "512Mi" }
           cpu_idle = true
         }
 
