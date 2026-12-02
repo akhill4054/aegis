@@ -1,9 +1,11 @@
 locals {
+  vertex_location = coalesce(var.config.vertex_location, var.region)
+
   environment = merge({
     APP_ENV               = var.production ? "prod" : "dev"
     HOST                  = "0.0.0.0"
     GOOGLE_CLOUD_PROJECT  = var.project_id
-    GOOGLE_CLOUD_LOCATION = var.region
+    GOOGLE_CLOUD_LOCATION = local.vertex_location
     GEMINI_MODEL          = var.config.gemini_model
     DLP_MODE              = "cloud"
     DLP_KEY_NAME          = var.dlp_key_name
@@ -151,6 +153,15 @@ resource "google_cloud_run_v2_service" "server" {
     precondition {
       condition     = var.llm_provider != "custom" || trimspace(var.config.local_model) != ""
       error_message = "Set local_model for the Ollama chat provider."
+    }
+
+    precondition {
+      condition = (
+        var.llm_provider != "vertex_ai" ||
+        var.config.gemini_model != "gemini-3.5-flash-lite" ||
+        contains(["global", "us", "eu", "asia-south1"], local.vertex_location)
+      )
+      error_message = "Select a supported Gemini 3.5 Flash-Lite vertex_location for your billing mode and data residency requirements."
     }
 
     precondition {

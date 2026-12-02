@@ -7,6 +7,7 @@ variable "cloud_run" {
     wrapped_key_version     = string
     ollama_base_url         = string
     gemini_model            = string
+    vertex_location         = optional(string)
     local_model             = optional(string, "")
     local_model_think       = optional(bool, true)
     max_instances           = optional(number, 1)
