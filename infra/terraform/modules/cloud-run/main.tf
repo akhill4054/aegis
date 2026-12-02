@@ -17,7 +17,13 @@ locals {
     }, var.llm_provider == "custom" ? {
     LOCAL_MODEL       = var.config.local_model
     LOCAL_MODEL_THINK = tostring(var.config.local_model_think)
-  } : {})
+    } : {},
+    var.config.firebase_project_id == null ? {} : { FIREBASE_PROJECT_ID = var.config.firebase_project_id },
+    var.config.ollama_chat_base_url == null ? {} : { OLLAMA_CHAT_BASE_URL = trimsuffix(var.config.ollama_chat_base_url, "/") },
+    var.config.database_startup_timeout_seconds == 0 ? {} : { DATABASE_STARTUP_TIMEOUT_SECONDS = tostring(var.config.database_startup_timeout_seconds) },
+    var.config.audit_store_raw ? {} : { AUDIT_STORE_RAW = "false" },
+    var.config.adk_auto_migrate ? {} : { ADK_AUTO_MIGRATE = "false" },
+  )
 
   secret_versions = {
     DATABASE_URL    = var.config.database_secret_version
@@ -191,4 +197,14 @@ resource "google_cloud_run_v2_service_iam_member" "deployer" {
   name     = google_cloud_run_v2_service.server.name
   role     = google_project_iam_custom_role.release.name
   member   = "serviceAccount:${var.deploy_email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "invoker" {
+  for_each = var.config.invoker_service_accounts
+
+  project  = var.project_id
+  location = google_cloud_run_v2_service.server.location
+  name     = google_cloud_run_v2_service.server.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${each.value}"
 }

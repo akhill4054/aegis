@@ -1,16 +1,22 @@
 variable "cloud_run" {
   description = "Leave null until the image, database and secret versions are ready."
   type = object({
-    image_digest            = string
-    proxy_digest            = optional(string)
-    database_secret_version = string
-    wrapped_key_version     = string
-    ollama_base_url         = string
-    gemini_model            = string
-    vertex_location         = optional(string)
-    local_model             = optional(string, "")
-    local_model_think       = optional(bool, true)
-    max_instances           = optional(number, 1)
+    image_digest                     = string
+    proxy_digest                     = optional(string)
+    database_secret_version          = string
+    wrapped_key_version              = string
+    ollama_base_url                  = string
+    ollama_chat_base_url             = optional(string)
+    firebase_project_id              = optional(string)
+    database_startup_timeout_seconds = optional(number, 0)
+    audit_store_raw                  = optional(bool, true)
+    adk_auto_migrate                 = optional(bool, true)
+    invoker_service_accounts         = optional(set(string), [])
+    gemini_model                     = string
+    vertex_location                  = optional(string)
+    local_model                      = optional(string, "")
+    local_model_think                = optional(bool, true)
+    max_instances                    = optional(number, 1)
   })
   default = null
 }

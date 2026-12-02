@@ -59,16 +59,22 @@ variable "cloud_sql" {
 
 variable "config" {
   type = object({
-    image_digest            = string
-    proxy_digest            = optional(string)
-    database_secret_version = string
-    wrapped_key_version     = string
-    ollama_base_url         = string
-    gemini_model            = string
-    vertex_location         = optional(string)
-    local_model             = optional(string, "")
-    local_model_think       = optional(bool, true)
-    max_instances           = number
+    image_digest                     = string
+    proxy_digest                     = optional(string)
+    database_secret_version          = string
+    wrapped_key_version              = string
+    ollama_base_url                  = string
+    ollama_chat_base_url             = optional(string)
+    firebase_project_id              = optional(string)
+    database_startup_timeout_seconds = optional(number, 0)
+    audit_store_raw                  = optional(bool, true)
+    adk_auto_migrate                 = optional(bool, true)
+    invoker_service_accounts         = optional(set(string), [])
+    gemini_model                     = string
+    vertex_location                  = optional(string)
+    local_model                      = optional(string, "")
+    local_model_think                = optional(bool, true)
+    max_instances                    = number
   })
   nullable = false
 
@@ -91,13 +97,36 @@ variable "config" {
   validation {
     condition = (
       can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$", var.config.ollama_base_url)) &&
+      (var.config.ollama_chat_base_url == null || can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$", var.config.ollama_chat_base_url))) &&
       try(trimspace(var.config.gemini_model) != "", false)
     )
-    error_message = "Provide a credential-free HTTPS Ollama origin and the Gemini model required by the Go configuration."
+    error_message = "Provide credential-free HTTPS Ollama origins and the Gemini model required by the Go configuration."
   }
 
   validation {
     condition     = try(var.config.max_instances >= 1 && floor(var.config.max_instances) == var.config.max_instances, false)
     error_message = "The instance limit must be a positive integer."
+  }
+
+  validation {
+    condition     = var.config.firebase_project_id == null || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.config.firebase_project_id))
+    error_message = "Supply an existing Firebase project ID or omit it to use the stack project."
+  }
+
+  validation {
+    condition = (
+      var.config.database_startup_timeout_seconds >= 0 &&
+      var.config.database_startup_timeout_seconds <= 90 &&
+      floor(var.config.database_startup_timeout_seconds) == var.config.database_startup_timeout_seconds
+    )
+    error_message = "Database startup timeout must be a whole number of seconds from 0 to 90."
+  }
+
+  validation {
+    condition = alltrue([
+      for email in var.config.invoker_service_accounts :
+      can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9][.]iam[.]gserviceaccount[.]com$", email))
+    ])
+    error_message = "List only individual user-managed service account emails."
   }
 }
