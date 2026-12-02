@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -23,25 +24,30 @@ const (
 )
 
 type Config struct {
-	Host                string
-	Port                int
-	AppEnv              string
-	Project             string
-	Location            string
-	GeminiModel         string
-	DatabaseURL         string
-	LogLevel            string
-	UseLocalModel       bool
-	LocalModel          string
-	OllamaBaseURL       string
-	LocalModelThink     bool
-	DLPMode             string
-	DLPKeyName          string
-	DLPWrappedKey       string
-	EmbeddingProvider   string
-	EmbeddingModel      string
-	EmbeddingDimensions int
-	PolicyMaxDistance   float64
+	FirebaseProject        string
+	OllamaChatBaseURL      string
+	AuditStoreRaw          bool
+	ADKAutoMigrate         bool
+	DatabaseStartupTimeout time.Duration
+	Host                   string
+	Port                   int
+	AppEnv                 string
+	Project                string
+	Location               string
+	GeminiModel            string
+	DatabaseURL            string
+	LogLevel               string
+	UseLocalModel          bool
+	LocalModel             string
+	OllamaBaseURL          string
+	LocalModelThink        bool
+	DLPMode                string
+	DLPKeyName             string
+	DLPWrappedKey          string
+	EmbeddingProvider      string
+	EmbeddingModel         string
+	EmbeddingDimensions    int
+	PolicyMaxDistance      float64
 }
 
 func Load() (Config, error) {
@@ -144,27 +150,64 @@ func load(getenv func(string) string) (Config, error) {
 		policyMaxDistance = parsed
 	}
 
+	auditRaw, err := defaultTrue(getenv, "AUDIT_STORE_RAW")
+	if err != nil {
+		return Config{}, err
+	}
+	migrate, err := defaultTrue(getenv, "ADK_AUTO_MIGRATE")
+	if err != nil {
+		return Config{}, err
+	}
+	var timeout time.Duration
+	if value := strings.TrimSpace(getenv("DATABASE_STARTUP_TIMEOUT_SECONDS")); value != "" {
+		seconds, err := strconv.Atoi(value)
+		if err != nil || seconds < 0 || seconds > 90 {
+			return Config{}, fmt.Errorf("DATABASE_STARTUP_TIMEOUT_SECONDS must be an integer between 0 and 90")
+		}
+		timeout = time.Duration(seconds) * time.Second
+	}
+	firebaseProject := strings.TrimSpace(getenv("FIREBASE_PROJECT_ID"))
+	if firebaseProject == "" {
+		firebaseProject = project
+	}
+
 	return Config{
-		Host:                host,
-		Port:                port,
-		AppEnv:              appEnv,
-		Project:             project,
-		Location:            location,
-		GeminiModel:         model,
-		DatabaseURL:         strings.TrimSpace(getenv("DATABASE_URL")),
-		LogLevel:            logLevel,
-		UseLocalModel:       useLocalModel,
-		LocalModel:          localModel,
-		OllamaBaseURL:       ollamaBaseURL,
-		LocalModelThink:     localModelThink,
-		DLPMode:             dlpMode,
-		DLPKeyName:          strings.TrimSpace(getenv("DLP_KEY_NAME")),
-		DLPWrappedKey:       strings.TrimSpace(getenv("DLP_WRAPPED_KEY")),
-		EmbeddingProvider:   embeddingProvider,
-		EmbeddingModel:      embeddingModel,
-		EmbeddingDimensions: embeddingDimensions,
-		PolicyMaxDistance:   policyMaxDistance,
+		FirebaseProject:        firebaseProject,
+		OllamaChatBaseURL:      strings.TrimSpace(getenv("OLLAMA_CHAT_BASE_URL")),
+		AuditStoreRaw:          auditRaw,
+		ADKAutoMigrate:         migrate,
+		DatabaseStartupTimeout: timeout,
+		Host:                   host,
+		Port:                   port,
+		AppEnv:                 appEnv,
+		Project:                project,
+		Location:               location,
+		GeminiModel:            model,
+		DatabaseURL:            strings.TrimSpace(getenv("DATABASE_URL")),
+		LogLevel:               logLevel,
+		UseLocalModel:          useLocalModel,
+		LocalModel:             localModel,
+		OllamaBaseURL:          ollamaBaseURL,
+		LocalModelThink:        localModelThink,
+		DLPMode:                dlpMode,
+		DLPKeyName:             strings.TrimSpace(getenv("DLP_KEY_NAME")),
+		DLPWrappedKey:          strings.TrimSpace(getenv("DLP_WRAPPED_KEY")),
+		EmbeddingProvider:      embeddingProvider,
+		EmbeddingModel:         embeddingModel,
+		EmbeddingDimensions:    embeddingDimensions,
+		PolicyMaxDistance:      policyMaxDistance,
 	}, nil
+}
+
+func defaultTrue(getenv func(string) string, name string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(getenv(name))) {
+	case "", "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
 }
 
 func required(getenv func(string) string, name string) (string, error) {
