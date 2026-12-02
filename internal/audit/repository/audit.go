@@ -18,12 +18,20 @@ var (
 
 // AuditRepository persists interaction audit records and user feedback in PostgreSQL.
 type AuditRepository struct {
-	pool *pgxpool.Pool
+	storeRaw bool
+	pool     *pgxpool.Pool
 }
 
 // NewAuditRepository creates an AuditRepository backed by pool.
-func NewAuditRepository(pool *pgxpool.Pool) *AuditRepository {
-	return &AuditRepository{pool: pool}
+func NewAuditRepository(pool *pgxpool.Pool, storeRaw bool) *AuditRepository {
+	return &AuditRepository{pool: pool, storeRaw: storeRaw}
+}
+
+func (r *AuditRepository) raw(value *string) *string {
+	if !r.storeRaw {
+		return nil
+	}
+	return value
 }
 
 // StartInteraction inserts an audit_logs row in the STARTED state.
@@ -41,7 +49,7 @@ func (r *AuditRepository) StartInteraction(ctx context.Context, id uuid.UUID, p 
 		)
 		VALUES ($1, $2, $3, 'STARTED', $4, NOW(), NOW(), NOW())
 	`
-	_, err := r.pool.Exec(ctx, query, id, p.SessionID, p.UserRef, p.RawPrompt)
+	_, err := r.pool.Exec(ctx, query, id, p.SessionID, p.UserRef, r.raw(p.RawPrompt))
 	return err
 }
 
@@ -70,7 +78,7 @@ func (r *AuditRepository) CompleteInteraction(ctx context.Context, id uuid.UUID,
 		p.SessionID,
 		p.SanitizedPrompt,
 		p.SanitizedResponse,
-		p.RawResponse,
+		r.raw(p.RawResponse),
 		p.ValidatorDecision,
 		p.RetryCount,
 		p.LatencyMS,
@@ -115,7 +123,7 @@ func (r *AuditRepository) FailInteraction(ctx context.Context, id uuid.UUID, p m
 		p.SessionID,
 		p.SanitizedPrompt,
 		p.SanitizedResponse,
-		p.RawResponse,
+		r.raw(p.RawResponse),
 		p.ValidatorDecision,
 		p.RetryCount,
 		p.LatencyMS,

@@ -29,12 +29,12 @@ func main() {
 	}
 	defer a.Close()
 
-	authClient, err := auth.NewFirebaseAuthClient(ctx, a.Config.Project)
+	authClient, err := auth.NewFirebaseAuthClient(ctx, a.Config.FirebaseProject)
 	if err != nil {
 		log.Fatalf("initialize Firebase auth: %v", err)
 	}
 
-	auditService := audit.NewService(auditrepo.NewAuditRepository(a.Pool))
+	auditService := audit.NewService(auditrepo.NewAuditRepository(a.Pool, a.Config.AuditStoreRaw))
 	chatService, err := chat.NewChatService(a.RootAgent, a.SessionService, a.PIIService, auditService)
 	if err != nil {
 		log.Fatalf("initialize chat service: %v", err)

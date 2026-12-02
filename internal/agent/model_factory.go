@@ -20,7 +20,11 @@ import (
 func NewModel(ctx context.Context, cfg config.Config) (model.LLM, error) {
 	if cfg.UseLocalModel {
 		modelName := stripOllamaPrefix(cfg.LocalModel)
-		baseURL := ollamaChatBaseURL(cfg.OllamaBaseURL)
+		origin := cfg.OllamaChatBaseURL
+		if origin == "" {
+			origin = cfg.OllamaBaseURL
+		}
+		baseURL := ollamaChatBaseURL(origin)
 
 		llm, err := openaimodel.NewModel(ctx, modelName, &openaimodel.ClientConfig{
 			APIKey:  "ollama",
