@@ -36,7 +36,7 @@ func New(ctx context.Context) (*App, error) {
 
 	platform.SetupLogging(cfg.LogLevel, false)
 
-	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	pool, err := database.ConnectWithStartupTimeout(ctx, cfg.DatabaseURL, cfg.DatabaseStartupTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
@@ -68,7 +68,7 @@ func New(ctx context.Context) (*App, error) {
 		return nil, fmt.Errorf("initialize agent: %w", err)
 	}
 
-	sessionService, err := database.NewSessionService(pool)
+	sessionService, err := database.NewSessionService(pool, cfg.ADKAutoMigrate)
 	if err != nil {
 		piiService.Close()
 		pool.Close()
