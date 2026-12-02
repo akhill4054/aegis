@@ -73,8 +73,8 @@ HOST=127.0.0.1
 PORT=8080
 LOG_LEVEL=info
 GOOGLE_CLOUD_PROJECT=YOUR_DEV_FIREBASE_PROJECT
-GOOGLE_CLOUD_LOCATION=us-central1
-GEMINI_MODEL=gemini-2.5-flash
+GOOGLE_CLOUD_LOCATION=us
+GEMINI_MODEL=gemini-3.5-flash-lite
 DLP_MODE=mock
 USE_LOCAL_MODEL=true
 LOCAL_MODEL=qwen3.5:9b
@@ -174,6 +174,25 @@ adapter. Cloud Run requires HTTPS. Use network access controls and trusted
 certificates. If an endpoint requires credentials the client cannot supply,
 do not deploy against it. Selecting Vertex embeddings can enable its API and
 IAM grant, but the service precondition rejects this unsupported runtime.
+
+### Vertex AI location and model
+
+The examples use [Gemini 3.5 Flash-Lite](https://docs.cloud.google.com/gemini/platform/models/gemini/3-5-flash-lite)
+with the US multi-region endpoint. Google lists it as a
+[replacement for the retired Gemini 2.5 Flash](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions).
+Set `vertex_location = "us"` inside the `cloud_run` object in each stack.
+Locally set
+`GOOGLE_CLOUD_LOCATION=us`. Keep the hosting region separate, for example
+`region = "us-central1"`. A US multi-region endpoint does not guarantee
+processing in Iowa. Confirm the approved data boundary before use.
+
+If vertex_location is omitted, the existing region fallback remains in
+effect. For this model the module checks the documented location list.
+Standard PayGo supports global, us and eu. Confirm access and billing mode
+before selecting asia-south1. Other models need their own availability check.
+Existing local settings and GitHub TF_VARS_JSON must be updated separately.
+Review function calling, response validation and SSE behavior in dev before
+promoting a new model. Changing a model is independent of image promotion.
 
 ### Development cloud
 
@@ -343,7 +362,17 @@ and access to its two secrets. It receives only the prediction permission for
 Vertex AI when selected and Cloud SQL Client only for managed PostgreSQL.
 Firebase remains external. The deployer can publish to the environment's
 Docker repository and act as its runtime identity. Treat deployment access as
-privileged. The Cloud Run module grants Run Developer on the specific service.
+privileged. The Cloud Run module creates an environment-specific custom
+[release role](https://docs.cloud.google.com/run/docs/reference/iam/roles)
+and binds it only to that service. It grants run.services.get,
+run.services.update, run.revisions.get and run.operations.get. Service
+updates include traffic and template changes. The role grants no creation,
+deletion or IAM administration. Check inherited access separately.
+
+An operator must review role creation and binding changes, including removal
+of any prior Run Developer binding managed by the stack. The automated plan
+policy excludes IAM changes. Confirm revision reads, operation polling and
+traffic updates with the deployment account during the first dev rollout.
 Use unique commit tags for immutable images and deploy by digest.
 
 ### GitHub federation
@@ -404,7 +433,10 @@ egress IP need a separate design.
 - **Cloud SQL** — PostgreSQL 16 Enterprise uses private IP only and requires
   a connector. Cloud Run starts a pinned [Cloud SQL Auth Proxy v2](https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy)
   sidecar with `--private-ip`, the cloud_sql connection name and a loopback
-  listener on 127.0.0.1 port 5432. Wait for proxy readiness before starting
+  listener on 127.0.0.1 port 5432. Pin a v2 build that supports
+  [lazy refresh](https://github.com/GoogleCloudPlatform/cloud-sql-proxy/blob/main/cmd/root.go).
+  The module sets `--lazy-refresh` so connection information can refresh on
+  demand when CPU is throttled between requests. Wait for proxy readiness before starting
   Aegis because it pings PostgreSQL immediately. Allow outbound API access on
   TCP 443 and private database connectivity on TCP 3307. The existing runtime
   identity has Cloud SQL Client. The proxy handles encrypted transport to SQL.
@@ -482,7 +514,8 @@ Custom PostgreSQL omits the proxy and uses the supplied database URI directly.
 | Concurrent requests per instance | 8 | 8 |
 | Request timeout including SSE | 900 seconds | 900 seconds |
 
-Each server has 1 vCPU and 512 MiB. The optional proxy adds 1 vCPU and 256 MiB.
+The server and optional proxy each have 1 vCPU and 512 MiB, following the
+[Gen2 memory minimum](https://docs.cloud.google.com/run/docs/configuring/services/memory-limits).
 Budget for long-lived streams occupying concurrency slots. The instance limits
 do not cap model spend. Review database connection limits before increasing them.
 
@@ -549,8 +582,8 @@ limits cannot constrain token consumption or local clients using Vertex AI.
 
 ### Monthly planning examples
 
-Illustrative USD list prices in us-central1 for 730 hours. Recheck the linked
-rates and billing currency before provisioning. These estimates omit discounts,
+Illustrative USD list prices for 730 hours in us-central1 with US multi-region
+inference. Recheck the linked rates and billing currency before provisioning. These estimates omit discounts,
 taxes and free tiers unless stated. They are component estimates, not a quote.
 
 | Component | Assumption | Estimated monthly cost |
@@ -559,12 +592,12 @@ taxes and free tiers unless stated. They are component estimates, not a quote.
 | [Dev Cloud SQL](https://cloud.google.com/sql/pricing) | Optional db-f1-micro at $0.0105/hour plus 10 GiB SSD | $9.37 |
 | [Prod Cloud SQL](https://cloud.google.com/sql/pricing) | Zonal Enterprise, 1 vCPU at $0.0413/hour, 3.75 GiB at $0.007/GiB-hour and 10 GiB SSD | $51.01 |
 | [Cloud Run](https://cloud.google.com/run/pricing) | 10 active instance-hours of request-based CPU and memory, server alone | $0.91 |
-| Cloud Run with SQL proxy | Same 10 active instance-hours, both containers combined | $1.80 |
+| Cloud Run with SQL proxy | 10 active instance-hours at 2 vCPU and 1 GiB combined | $1.82 |
 | [Artifact Registry](https://cloud.google.com/artifact-registry/pricing) | 5 GiB-month of billable storage at about $0.10/GiB-month | $0.50 |
-| [Vertex AI](https://cloud.google.com/model-garden/pricing) | Gemini 2.5 Flash, 10M uncached text input tokens at $0.30/M and 2M output tokens including reasoning at $2.50/M | $8.00 |
+| [Vertex AI](https://cloud.google.com/model-garden/pricing) | Gemini 3.5 Flash-Lite, standard non-global rate for 10M uncached text input tokens at $0.33/M and 2M output tokens including reasoning at $2.75/M | $8.80 |
 
-Under these sample workloads, dev with custom PostgreSQL totals about $9.41
-and prod with managed SQL about $61.31 for the listed components. Each assumes
+Under these sample workloads, dev with custom PostgreSQL totals about $10.21
+and prod with managed SQL about $62.13 for the listed components. Each assumes
 its own 5 GiB of billable images and the same model usage. Sum tokens across
 every agent call, including retries. A single chat can make several calls.
 
