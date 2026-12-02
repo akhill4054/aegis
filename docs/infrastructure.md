@@ -2,6 +2,101 @@
 
 Start with the [CI/CD runbook](ci-cd.md) for the GitHub environment matrix, first rollout and recovery procedures.
 
+## Architecture and readiness
+
+This repository defines a deployment baseline. No live rollout is implied.
+For a release decision, use the [handover checklist](#operational-handover).
+For local work, start with [local development](#local-development).
+For cloud inputs, see [configuration profiles](#configuration-profiles).
+For retirement, follow [teardown](#infrastructure-teardown).
+
+```mermaid
+flowchart LR
+  Client[Authorized internal caller] -->|Cloud Run IAM| Run[Cloud Run server]
+  Run -->|Verify chat and feedback tokens| Firebase[Existing Firebase Auth]
+  Run -->|Secret references| Secrets[Secret Manager]
+  Run --> DLP[Cloud DLP]
+  DLP --> KMS[Existing KMS key]
+  Run -->|Managed database| Proxy[Cloud SQL Auth Proxy]
+  Proxy -->|Private IP| SQL[(Cloud SQL PostgreSQL 16)]
+  Run -->|Custom database| DB[(External PostgreSQL)]
+  Run -->|Gemini chat| Vertex[Vertex AI]
+  Run -->|Embeddings and optional chat| Ollama[External Ollama]
+```
+
+The diagram shows alternatives. Each environment selects one PostgreSQL
+backend and one chat model. The current server always uses Ollama embeddings.
+Cloud Run hosts one server per enabled environment. Its proxy sidecar exists
+only with managed SQL. PostgreSQL stores ADK sessions, audit and feedback
+records, policy documents and vectors. The ingestion and evaluation tools
+run separately from the server image.
+
+The [operator bootstrap](../infra/terraform/bootstrap/) manages Terraform
+automation identities. The [environment roots](../infra/terraform/envs/)
+manage services and runtime configuration. GitHub Actions publishes images
+and controls releases through short-lived identities. Operators retain
+ownership of database initialization, secret versions, existing keys, Firebase,
+external endpoints and approvals. The [CI/CD runbook](ci-cd.md) covers the
+first release and the separate application and infrastructure rollback paths.
+
+**Data handling matters before rollout.** The [chat service](../internal/chat/chat.go)
+passes raw prompts and responses to the [audit repository](../internal/audit/repository/audit.go).
+DLP processing does not remove these stored copies. The embedding client can
+also log query text at debug level. Restrict database, log and backup access,
+review retention and deletion requirements, and use synthetic inputs until
+the data owner approves the complete path.
+
+## Local development
+
+Local PostgreSQL, Ollama chat and Ollama embeddings require no Terraform stack.
+The [server entry point](../cmd/server/main.go) still initializes Firebase.
+Use an existing development Firebase project and suitable local credentials.
+Fully offline authenticated operation is unsupported. Cloud Run uses the
+stack project ID for Firebase, Vertex AI and DLP. Confirm Firebase tokens
+belong to that project before choosing separate dev and prod projects.
+
+1. Install the Go version from [go.mod](../go.mod). Prepare a local pgvector
+   database using [database bootstrap](#database-bootstrap). Ensure the
+   selected chat and embedding models are available on the local Ollama host.
+2. Start with [.env.example](../.env.example) in an ignored local .env. The
+   example below selects local inference and mock DLP. Supply DATABASE_URL
+   privately before startup. Keep the existing Firebase project ID in
+   GOOGLE_CLOUD_PROJECT. The loader still requires a location and Gemini
+   model name even when local chat is selected.
+3. Start with `go run ./cmd/server` or `make run` with air installed.
+   Startup pings PostgreSQL and can migrate ADK tables. Use only a local
+   development database. See [server container](#server-container) for Docker.
+
+```dotenv
+APP_ENV=dev
+HOST=127.0.0.1
+PORT=8080
+LOG_LEVEL=info
+GOOGLE_CLOUD_PROJECT=YOUR_DEV_FIREBASE_PROJECT
+GOOGLE_CLOUD_LOCATION=us-central1
+GEMINI_MODEL=gemini-2.5-flash
+DLP_MODE=mock
+USE_LOCAL_MODEL=true
+LOCAL_MODEL=qwen3.5:9b
+LOCAL_MODEL_THINK=true
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+EMBEDDING_PROVIDER=ollama
+EMBEDDING_MODEL=nomic-embed-text
+EMBEDDING_DIMENSIONS=768
+POLICY_MAX_DISTANCE=0.50
+```
+
+Mock DLP is for synthetic development data only. Production rejects it.
+Cloud mode additionally needs DLP_KEY_NAME and DLP_WRAPPED_KEY. The latter
+is a sensitive base64 value supplied outside source control. To use Vertex
+chat locally, set USE_LOCAL_MODEL=false and configure Vertex access. Ollama
+is still required for retrieval. Model calls can incur charges.
+
+The application exposes GET /health without Firebase authentication. POST
+/chat supports buffered JSON and SSE with `stream=true`. PUT
+/chat/:interaction_id/feedback records feedback. Chat and feedback require
+a Firebase bearer token. Cloud Run adds its own ingress and IAM checks.
+
 ## Terraform foundation
 
 Local application development needs no Terraform setup. The roots under
@@ -47,14 +142,96 @@ are explicit and independent of the environment.
 | llm_provider | vertex_ai, custom | Gemini or an external model endpoint |
 | embedding_provider | vertex_ai, custom | Vertex AI embeddings or an external embedding endpoint |
 
-These are infrastructure inputs only. They do not change Go environment variables.
+The Cloud Run module maps these choices to networking, IAM and the existing
+Go configuration. Local processes use their own environment variables.
 The application currently supports Ollama embeddings only, with a 768-dimensional
 database schema. Its custom chat path uses Ollama's OpenAI-compatible interface
 and shares the Ollama base URL with embeddings. Keep the existing embedding model
 until a coordinated re-embedding migration. Firebase remains external.
 
 Keep credentials, database URLs and secret payloads out of Terraform, including
-local variable files. Use secret references for future runtime configuration.
+local variable files. Use Secret Manager version references for Cloud Run.
+
+## Configuration profiles
+
+The Terraform inputs are independent. The matrix describes code paths in
+the current server, not successful live deployments. Each row covers both
+embedding choices, giving eight combinations.
+
+| PostgreSQL | Chat | Custom embeddings (Ollama) | Vertex AI embeddings |
+| --- | --- | --- | --- |
+| Custom | Vertex AI | Existing pgx URI and reachable Ollama | Blocked |
+| Custom | Custom | Existing pgx URI and one shared Ollama host | Blocked |
+| Cloud SQL | Vertex AI | Private proxy, Vertex IAM and reachable Ollama | Blocked |
+| Cloud SQL | Custom | Private proxy and one shared Ollama host | Blocked |
+
+The [model factory](../internal/agent/model_factory.go) uses Gemini through
+Vertex AI or Ollama's OpenAI-compatible Chat Completions interface under
+`/v1` with the Ollama-specific `think` option. The [embedding client](../internal/embeddings/embeddings.go)
+posts model and input to `/api/embed`. Supply the origin without either path.
+There is no configurable bearer token, per-provider origin or generic gateway
+adapter. Cloud Run requires HTTPS. Use network access controls and trusted
+certificates. If an endpoint requires credentials the client cannot supply,
+do not deploy against it. Selecting Vertex embeddings can enable its API and
+IAM grant, but the service precondition rejects this unsupported runtime.
+
+### Development cloud
+
+Start with the [dev example](../infra/terraform/envs/dev/terraform.tfvars.example).
+A cost-conscious profile uses custom PostgreSQL, Vertex chat, Ollama embeddings
+and a maximum of one server instance. For private dependencies, the following
+excerpt selects an existing VPC. Omit existing_vpc only if all dependencies
+are reachable without it.
+
+```hcl
+database_provider  = "custom"
+llm_provider       = "vertex_ai"
+embedding_provider = "custom"
+existing_vpc       = { network = "app-vpc", subnetwork = "app-run" }
+```
+
+### Production cloud
+
+Start with the [prod example](../infra/terraform/envs/prod/terraform.tfvars.example).
+The baseline uses private Cloud SQL, Vertex chat, Ollama embeddings and up to
+three instances. To use Ollama for both model operations, set llm_provider
+to custom and supply local_model inside cloud_run. Confirm the chosen network
+can reach Ollama before enabling the service.
+
+```hcl
+database_provider  = "cloud_sql"
+llm_provider       = "vertex_ai"
+embedding_provider = "custom"
+run_subnet_cidr    = "10.41.0.0/24"
+```
+
+Both excerpts supplement the full example files. Set project_id, region,
+manage_project_apis and dlp_key_name for each stack. Keep cloud_run omitted
+until the image, data and secret versions exist. The commented service blocks
+show exactly where to put image digests, endpoint and version identifiers.
+The examples leave federation, alerts and repository promotion access off.
+Review those choices before rollout. A custom database still needs a runtime
+DATABASE_URL secret in Cloud Run.
+
+### Changing embedding models
+
+The [knowledge schema](../migrations/003_knowledge.sql) stores VECTOR(768).
+The client checks vector length, but a different model can produce incompatible
+vectors of the same length. The schema does not enforce model identity.
+
+1. Record the existing model artifact, dimension, [preprocessing](../internal/embeddings/preprocess.go)
+   revision and retrieval threshold with the corpus release. Confirm the
+   ingestion, evaluation and serving configurations agree. Stop if provenance
+   is unknown. An Ollama model name alone cannot identify a mutable artifact.
+2. Treat a provider, model or dimension change as a separate application and
+   data migration. A new dimension requires a schema change. Preserve the
+   existing document and query preprocessing paths and review the distance
+   threshold for the new model.
+3. Re-embed the full corpus into an isolated target. Never append incompatible
+   vectors to the serving corpus. Review retrieval quality before moving query
+   generation and the corpus together. Preserve the previous endpoint and
+   corpus for rollback. Rolling back just the image can leave queries and
+   stored vectors incompatible.
 
 ## Private GCS state bootstrap
 
@@ -122,7 +299,7 @@ example environment file. On Cloud Run, use the injected `PORT`.
 
 Use an external HTTP probe for `GET /health` on the configured port. The route
 returns HTTP 200 once the server is listening. It checks process responsiveness
-only. Cloud Run probe configuration belongs to Phase 3. The image has no shell
+only. Cloud Run configures both startup and liveness probes. The image has no shell
 or in-container probe command.
 
 ## Phase 3A — project services and identities
@@ -694,3 +871,104 @@ Terraform template unchanged. If the revision was removed or is no longer
 ready, use the operator recovery process. A failed run can leave a copied
 image, a staged revision or changed traffic. Inspect actual routing before
 any retry. No automatic rollback or cleanup runs on failure.
+
+## Operational handover
+
+**Release status:** infrastructure and workflow definitions are available for
+review. Local Go and container builds and static checks do not establish
+provider compatibility or production readiness. The current end-to-end
+Terraform configuration, cloud permissions, GitHub approvals, private network
+paths, migrations, recovery and live releases still need authorized verification.
+
+### API inventory
+
+Use the environment's [service selection](../infra/terraform/envs/dev/services.tf)
+and [bootstrap requirements](#operator-sequence-after-approval) together.
+For centrally managed projects enable the union required by both stacks.
+Keep the bootstrap operator separate from the runtime and release identities.
+
+| Scope | API service names |
+| --- | --- |
+| Operator prerequisites | `serviceusage.googleapis.com`, `cloudresourcemanager.googleapis.com` |
+| Cloud baseline | `iam.googleapis.com`, `artifactregistry.googleapis.com`, `run.googleapis.com`, `secretmanager.googleapis.com`, `cloudkms.googleapis.com`, `dlp.googleapis.com` |
+| GitHub federation for either automation or deployment | `iamcredentials.googleapis.com`, `sts.googleapis.com` |
+| Either Vertex selection | `aiplatform.googleapis.com` |
+| Managed SQL | `sqladmin.googleapis.com` |
+| Managed SQL or existing VPC | `compute.googleapis.com` |
+| Private services access | `servicenetworking.googleapis.com` managed for a new VPC or prepared by the existing network owner |
+| Optional budget | `billingbudgets.googleapis.com` |
+| State storage | `storage.googleapis.com` in the state project |
+
+### Release checklist
+
+Record evidence in the approved operations system. Keep secret values,
+raw customer data, state contents and saved plans out of tickets and logs.
+
+| Owner | Before enabling a release | Evidence to retain |
+| --- | --- | --- |
+| Platform | Confirm stack, billing account, region, ownership of APIs, network ranges and private state isolation. Review cost and availability assumptions. | Project and region, state prefix, budget owner, approved estimate and recovery targets |
+| Identity | Confirm Firebase project, DLP agent key access, approved internal callers and GitHub reviewer protections. Review inherited privileges. | Identity names, key resource name, reviewer groups and approval record |
+| Database | Confirm extension, application schema, ADK permissions, corpus compatibility and a recoverable backup. | Migration and corpus revisions, restore evidence and recovery owner |
+| Application | Confirm external Ollama capacity, TLS and reachability, model availability, secret versions and runtime limits. | Server and proxy digests, model artifact identifiers and secret version numbers |
+| Release | Follow the [initial rollout](ci-cd.md#first-release-in-an-empty-project) in dev first. Validate IAM, state locking, plan access, approval enforcement and actual traffic before production. | Workflow run IDs, approved commit, service revision and previous rollback target |
+| Operations | Review readiness, authenticated buffered and streaming behavior, audit retention, log access, costs and rollback results with synthetic data during an approved rollout. | Deployment decision, on-call contact, incident path and outstanding risks |
+
+The production example is zonal. Budgets send alerts and cannot guarantee
+a spend ceiling. Registry cleanup is preview-only. The baseline does not
+configure service-level alerting, enforce a data retention schedule or
+provide automated database failover. Resolve those needs against the approved
+availability and data handling requirements before serving real traffic.
+
+### Recovery decisions
+
+- **Bad release:** use [production traffic recovery](ci-cd.md#application).
+  Check secret versions, database schema and corpus compatibility first.
+- **Configuration regression:** review a corrective infrastructure change.
+  Check actual traffic after the new revision becomes ready. A pinned
+  production revision continues serving its prior configuration.
+- **Database loss:** stop writes, preserve the affected instance and restore
+  to an isolated target under the database owner's recovery procedure. Confirm
+  schema, extension, sessions, audits and vectors before approving cutover.
+  Update the connection secret version and proxy target together where needed.
+  A replacement instance outside the stack needs operator reconciliation.
+- **State or lock incident:** suspend writers and confirm no operation is
+  active before operator intervention. Follow [state recovery](#private-gcs-state-bootstrap).
+  Reconcile actual resources before permitting another apply.
+
+## Infrastructure teardown
+
+Teardown is an operator-only procedure. The automated apply policy blocks
+deletions. Obtain explicit approval for the named stack, data disposition,
+backup retention, cost impact and any shared dependencies. Review each
+destructive change separately. Do not use a blanket project deletion.
+
+1. **Freeze changes.** Stop dispatches and reconcile running or pending jobs.
+   Verify project ID, backend bucket, prefix and default workspace. Inventory
+   shared IAM, external services, state, image references and dependencies.
+   Retiring dev can interrupt production promotion from its registry.
+2. **Preserve recovery options.** Drain traffic and writers, including ingestion.
+   Preserve an independently recoverable database backup, required images,
+   secret versions, DLP key access and state generations under the agreed
+   retention policy. Confirm recovery ownership before proceeding.
+3. **Detach automation.** Remove only the retiring stack's scoped readiness
+   grants while their targets exist. Disable its GitHub trust and revoke
+   cross-project registry access where no longer needed. In shared bootstrap
+   state keep all surviving stack entries. Retain operator access throughout.
+4. **Retire the service.** Review production Cloud Run deletion protection
+   while the resource is still configured. Change the guard only for the
+   approved target before removing the service and its deployment binding.
+   Confirm that no remaining revisions or operators need the secret versions.
+5. **Retire managed data and networking.** Follow [SQL protection removal](#cost-and-recovery).
+   Remove managed SQL before private services access, the reserved range,
+   subnet and dedicated network. Stop if any other service uses the connection.
+   Leave custom databases, existing networks, Firebase, KMS and Ollama intact.
+6. **Reconcile retained resources.** Decide whether to retain or separately
+   retire the registry and protected secret containers. The shared secret
+   definitions use prevent_destroy. Review any change to that guard before
+   removal. Preserve required audit material and avoid removing another
+   stack's IAM grants, especially shared DLP service-agent bindings.
+7. **Close out.** Review remaining charges for storage, backups, images and
+   independent services. Keep budget coverage until costs settle. Transfer
+   a shared budget before removing its owning stack. Check for residual
+   access and resources, archive the final inventory and preserve state
+   buckets separately. Project APIs intentionally remain enabled on removal.
