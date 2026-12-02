@@ -41,7 +41,11 @@ first release and the separate application and infrastructure rollback paths.
 
 **Data handling matters before rollout.** The [chat service](../internal/chat/chat.go)
 passes raw prompts and responses to the [audit repository](../internal/audit/repository/audit.go).
-DLP processing does not remove these stored copies. The embedding client can
+By default the repository stores both raw fields. Set `audit_store_raw = false`
+(`AUDIT_STORE_RAW=false`) to omit new raw prompt and response values on
+success and failure. This leaves existing rows, backups, sanitized fields,
+feedback, error details and ADK session data unchanged. Verify the deployed
+image supports this flag before relying on it, including during rollback. The embedding client can
 also log query text at debug level. Restrict database, log and backup access,
 review retention and deletion requirements, and use synthetic inputs until
 the data owner approves the complete path.
@@ -51,17 +55,18 @@ the data owner approves the complete path.
 Local PostgreSQL, Ollama chat and Ollama embeddings require no Terraform stack.
 The [server entry point](../cmd/server/main.go) still initializes Firebase.
 Use an existing development Firebase project and suitable local credentials.
-Fully offline authenticated operation is unsupported. Cloud Run uses the
-stack project ID for Firebase, Vertex AI and DLP. Confirm Firebase tokens
-belong to that project before choosing separate dev and prod projects.
+Fully offline authenticated operation is unsupported. Firebase defaults to the
+Google Cloud project. Set `firebase_project_id` (`FIREBASE_PROJECT_ID`)
+to verify tokens issued by a different Firebase project. Confirm the intended
+token audience for each environment. Vertex AI and DLP keep the stack project.
 
 1. Install the Go version from [go.mod](../go.mod). Prepare a local pgvector
    database using [database bootstrap](#database-bootstrap). Ensure the
    selected chat and embedding models are available on the local Ollama host.
 2. Start with [.env.example](../.env.example) in an ignored local .env. The
    example below selects local inference and mock DLP. Supply DATABASE_URL
-   privately before startup. Keep the existing Firebase project ID in
-   GOOGLE_CLOUD_PROJECT. The loader still requires a location and Gemini
+   privately before startup. Set GOOGLE_CLOUD_PROJECT and override
+   FIREBASE_PROJECT_ID if needed. The loader still requires a location and Gemini
    model name even when local chat is selected.
 3. Start with `go run ./cmd/server` or `make run` with air installed.
    Startup pings PostgreSQL and can migrate ADK tables. Use only a local
@@ -146,7 +151,7 @@ The Cloud Run module maps these choices to networking, IAM and the existing
 Go configuration. Local processes use their own environment variables.
 The application currently supports Ollama embeddings only, with a 768-dimensional
 database schema. Its custom chat path uses Ollama's OpenAI-compatible interface
-and shares the Ollama base URL with embeddings. Keep the existing embedding model
+and defaults to the embedding origin. Keep the existing embedding model
 until a coordinated re-embedding migration. Firebase remains external.
 
 Keep credentials, database URLs and secret payloads out of Terraform, including
@@ -161,15 +166,15 @@ embedding choices, giving eight combinations.
 | PostgreSQL | Chat | Custom embeddings (Ollama) | Vertex AI embeddings |
 | --- | --- | --- | --- |
 | Custom | Vertex AI | Existing pgx URI and reachable Ollama | Blocked |
-| Custom | Custom | Existing pgx URI and one shared Ollama host | Blocked |
+| Custom | Custom | Existing pgx URI and reachable Ollama chat and embedding endpoints | Blocked |
 | Cloud SQL | Vertex AI | Private proxy, Vertex IAM and reachable Ollama | Blocked |
-| Cloud SQL | Custom | Private proxy and one shared Ollama host | Blocked |
+| Cloud SQL | Custom | Private proxy and reachable Ollama chat and embedding endpoints | Blocked |
 
 The [model factory](../internal/agent/model_factory.go) uses Gemini through
 Vertex AI or Ollama's OpenAI-compatible Chat Completions interface under
 `/v1` with the Ollama-specific `think` option. The [embedding client](../internal/embeddings/embeddings.go)
 posts model and input to `/api/embed`. Supply the origin without either path.
-There is no configurable bearer token, per-provider origin or generic gateway
+There is no configurable bearer token or generic gateway
 adapter. Cloud Run requires HTTPS. Use network access controls and trusted
 certificates. If an endpoint requires credentials the client cannot supply,
 do not deploy against it. Selecting Vertex embeddings can enable its API and
@@ -455,11 +460,20 @@ egress IP need a separate design.
    003_knowledge.sql in order with stop-on-error enabled. Record completed
    migrations externally. These scripts are not safe to replay blindly.
 4. Grant the application required schema usage, table and sequence privileges.
-   ADK automatically creates and alters its session tables at startup. Allow
-   schema creation of objects and ownership of session tables without making
-   the application a database administrator. Preserve the existing search path.
+   By default ADK migrates session tables at startup and needs schema creation
+   privileges and table ownership. To separate ownership, prepare the ADK
+   schema with the matching ADK version under the migration role before
+   setting `adk_auto_migrate = false` (`ADK_AUTO_MIGRATE=false`). Repeat
+   before upgrades. The numbered SQL scripts do not create these tables.
+   Preserve the search path and grant runtime access to the ADK tables.
 5. Load policy data separately using the existing embedding model and 768
    dimensions. The extension and schema alone do not populate retrieval data.
+
+The server and ADK launcher ping PostgreSQL once by default. Set
+`database_startup_timeout_seconds` (`DATABASE_STARTUP_TIMEOUT_SECONDS`)
+to 1–90 for transient connection retries with up to five seconds per ping.
+Zero restores the single ping. The window excludes migrations and other
+initialization. Leave room within the 120-second server startup probe budget.
 
 ### Cost and recovery
 
@@ -519,9 +533,11 @@ The server and optional proxy each have 1 vCPU and 512 MiB, following the
 Budget for long-lived streams occupying concurrency slots. The instance limits
 do not cap model spend. Review database connection limits before increasing them.
 
-Ingress is internal and IAM checks remain enabled. No caller is granted
-invocation by this module. Review inherited permissions and grant Run Invoker
-only to approved callers with an internal network path. For protected chat
+Ingress is internal and IAM checks remain enabled. By default the module
+grants no invocation access. Operators can list user-managed service account
+emails in `cloud_run.invoker_service_accounts` to grant `roles/run.invoker`
+on this service. Review inherited access separately. Each caller still needs
+an internal network path. For protected chat
 requests use [Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
 with a Google ID token for the service URI in X-Serverless-Authorization and
 the Firebase bearer token in Authorization. Direct public clients cannot use
@@ -534,7 +550,8 @@ repository example. Verify the actual corpus model, version and preprocessing
 before enabling. Terraform cannot inspect stored embeddings. Vertex AI
 embeddings are blocked at service creation. The current loader requires a
 Gemini model name even for custom chat. Custom chat requires local_model and
-shares the Ollama HTTPS origin with embeddings. Use a reachable, trusted
+uses `ollama_base_url` (`OLLAMA_BASE_URL`) unless `ollama_chat_base_url`
+(`OLLAMA_CHAT_BASE_URL`) is set. Embeddings always use the base origin. Use a reachable, trusted
 network-restricted endpoint with a valid certificate. No endpoint credentials
 are supported here. Do not expose an unauthenticated public Ollama server.
 
