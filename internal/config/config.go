@@ -179,17 +179,22 @@ func loadShared(getenv func(string) string) (Config, error) {
 	}
 
 	embeddingProvider := strings.ToLower(strings.TrimSpace(getenv("EMBEDDING_PROVIDER")))
+	var embeddingURL string
 	switch embeddingProvider {
 	case "", ProviderOllama:
 		embeddingProvider = ProviderOllama
-	case ProviderVertexAI:
-		return Config{}, fmt.Errorf("EMBEDDING_PROVIDER=vertex_ai is disabled pending corpus compatibility checks")
+		endpoint, err := ollamaEndpoint(getenv, "OLLAMA_EMBEDDING_BASE_URL", ollamaBaseURL)
+		if err != nil {
+			return Config{}, err
+		}
+		embeddingURL = endpoint
+	case ProviderVertexAI, "vertex-ai":
+		embeddingProvider = ProviderVertexAI
+		if project == "" || embeddingLocation == "" {
+			return Config{}, fmt.Errorf("Vertex embeddings require GOOGLE_CLOUD_PROJECT and EMBEDDING_LOCATION or GOOGLE_CLOUD_LOCATION")
+		}
 	default:
-		return Config{}, fmt.Errorf("unsupported EMBEDDING_PROVIDER (expected ollama)")
-	}
-	embeddingURL, err := ollamaEndpoint(getenv, "OLLAMA_EMBEDDING_BASE_URL", ollamaBaseURL)
-	if err != nil {
-		return Config{}, err
+		return Config{}, fmt.Errorf("unsupported EMBEDDING_PROVIDER (expected ollama or vertex_ai)")
 	}
 
 	embeddingModel, err := required(getenv, "EMBEDDING_MODEL")
