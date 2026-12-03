@@ -39,7 +39,7 @@ var orchestratorSkills = []string{
 }
 
 // NewOrchestratorAgent creates the primary answer-generation agent.
-func NewOrchestratorAgent(ctx context.Context, llm model.LLM, knowledgeService *search.KnowledgeService) (agent.Agent, error) {
+func NewOrchestratorAgent(ctx context.Context, llm model.LLM, knowledgeService *search.KnowledgeService, callbacks ...llmagent.BeforeModelCallback) (agent.Agent, error) {
 	policySearchTool, err := tools.NewPolicySearchTool(knowledgeService)
 	if err != nil {
 		return nil, fmt.Errorf("create search_policies tool: %w", err)
@@ -63,7 +63,7 @@ func NewOrchestratorAgent(ctx context.Context, llm model.LLM, knowledgeService *
 		OutputKey:            "candidate_answer",
 		Tools:                []tool.Tool{policySearchTool, calculateEMITool},
 		Toolsets:             toolsets,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{beforeModelCallback},
+		BeforeModelCallbacks: append([]llmagent.BeforeModelCallback{beforeModelCallback}, callbacks...),
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{afterModelCallback},
 	})
 }

@@ -53,7 +53,7 @@ var validatorSkills = []string{
 }
 
 // NewValidatorAgent creates the independent policy compliance validator agent.
-func NewValidatorAgent(ctx context.Context, llm model.LLM, knowledgeService *search.KnowledgeService) (agent.Agent, error) {
+func NewValidatorAgent(ctx context.Context, llm model.LLM, knowledgeService *search.KnowledgeService, callbacks ...llmagent.BeforeModelCallback) (agent.Agent, error) {
 	policySearchTool, err := tools.NewPolicySearchTool(knowledgeService)
 	if err != nil {
 		return nil, fmt.Errorf("create search_policies tool: %w", err)
@@ -78,7 +78,7 @@ func NewValidatorAgent(ctx context.Context, llm model.LLM, knowledgeService *sea
 		Tools:                []tool.Tool{policySearchTool, calculateEMITool},
 		Toolsets:             toolsets,
 		IncludeContents:      llmagent.IncludeContentsNone,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{beforeModelCallback},
+		BeforeModelCallbacks: append([]llmagent.BeforeModelCallback{beforeModelCallback}, callbacks...),
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{afterModelCallback},
 	})
 }

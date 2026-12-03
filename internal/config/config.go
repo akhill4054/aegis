@@ -42,6 +42,7 @@ type Config struct {
 	GeminiModel            string
 	DatabaseURL            string
 	LogLevel               string
+	DebugVertexInput       bool
 	UseLocalModel          bool
 	LocalModel             string
 	OllamaBaseURL          string
@@ -253,6 +254,7 @@ func loadShared(getenv func(string) string) (Config, error) {
 		Location:               location,
 		DatabaseURL:            strings.TrimSpace(getenv("DATABASE_URL")),
 		LogLevel:               logLevel,
+		DebugVertexInput:       appEnv == "local" && strings.EqualFold(strings.TrimSpace(getenv("DEBUG_VERTEX_INPUT")), "true"),
 		OllamaBaseURL:          ollamaBaseURL,
 		DLPMode:                dlpMode,
 		DLPKeyName:             strings.TrimSpace(getenv("DLP_KEY_NAME")),
