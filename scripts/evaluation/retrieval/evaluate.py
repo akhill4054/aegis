@@ -221,8 +221,7 @@ def _print_comparison_report(
 ) -> None:
     modes = list(mode_metrics.keys())
     print(
-        f"\nThree-Way Retrieval Comparison "
-        f"(top_k={top_k}, threshold={threshold:.2f})"
+        f"\nThree-Way Retrieval Comparison (top_k={top_k}, threshold={threshold:.2f})"
     )
 
     col_width = 12
@@ -262,11 +261,7 @@ def _print_comparison_report(
         )
 
     categories = sorted(
-        {
-            cat
-            for m in modes
-            for cat in mode_metrics[m].get("by_category", {}).keys()
-        }
+        {cat for m in modes for cat in mode_metrics[m].get("by_category", {}).keys()}
     )
     if categories:
         print("\nBy Category (content_hit_rate / best_cov / recall@k / mrr / ndcg@k):")
@@ -423,9 +418,13 @@ def _print_report(
         f"  Mean reciprocal first match rank: {metrics['mean_reciprocal_first_match_rank']:.4f}"
     )
     print(f"  ID-based evaluation count:        {metrics['id_eval_count']}")
-    print(f"  Recall@{top_k}:                         {_fmt_metric(metrics['recall_at_k'])}")
+    print(
+        f"  Recall@{top_k}:                         {_fmt_metric(metrics['recall_at_k'])}"
+    )
     print(f"  MRR:                              {_fmt_metric(metrics['mrr'])}")
-    print(f"  nDCG@{top_k}:                           {_fmt_metric(metrics['ndcg_at_k'])}")
+    print(
+        f"  nDCG@{top_k}:                           {_fmt_metric(metrics['ndcg_at_k'])}"
+    )
     if metrics["document_code_hit_rate"] is not None:
         print(
             f"  Document code hit rate:           {metrics['document_code_hit_rate']:.4f}"
@@ -555,7 +554,9 @@ def main() -> int:
         mode_questions: dict[str, list[dict[str, Any]]] = {}
         for mode, path in compare_specs:
             if not path.is_file():
-                log.error("search_results_not_found", mode=mode, search_results=str(path))
+                log.error(
+                    "search_results_not_found", mode=mode, search_results=str(path)
+                )
                 return 2
             results_by_id, invalid_search_lines = load_search_results(path)
             if not results_by_id:
