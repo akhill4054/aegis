@@ -14,12 +14,16 @@ import argparse
 import json
 import logging
 import os
+import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
 from structlog.stdlib import get_logger
 
+from scripts.evaluation.retrieval.comparison import compare, latency
+from scripts.evaluation.retrieval.report import link, print_summary, write_reports
 from scripts.evaluation.retrieval.metrics import (
     compute_aggregate_metrics,
     evaluate_question_results,
@@ -137,12 +141,17 @@ def load_dataset(path: Path) -> tuple[list[dict[str, Any]], int]:
 
 
 def load_search_results(path: Path) -> tuple[dict[str, list[dict[str, Any]]], int]:
+    records, invalid = load_records(path)
+    return {key: row["search_result"] for key, row in records.items()}, invalid
+
+
+def load_records(path: Path) -> tuple[dict[str, dict[str, Any]], int]:
     """Load precomputed retrieval search results keyed by question ID.
 
     Each line must be a JSON object containing "id" and "search_result" (a list).
     Returns (results_by_id, invalid_line_count).
     """
-    results_by_id: dict[str, list[dict[str, Any]]] = {}
+    results_by_id = {}
     invalid_lines = 0
 
     with path.open("r", encoding="utf-8-sig") as fh:
@@ -184,7 +193,7 @@ def load_search_results(path: Path) -> tuple[dict[str, list[dict[str, Any]]], in
                 )
                 continue
 
-            results_by_id[record_id] = search_result
+            results_by_id[record_id] = record
 
     return results_by_id, invalid_lines
 
@@ -221,10 +230,10 @@ def _print_comparison_report(
 ) -> None:
     modes = list(mode_metrics.keys())
     print(
-        f"\nThree-Way Retrieval Comparison (top_k={top_k}, threshold={threshold:.2f})"
+        f"\nRetrieval comparison (top_k={top_k}, threshold={threshold:.2f})"
     )
 
-    col_width = 12
+    col_width = 14
     header = f"{'Metric':<34}" + "".join(f"{m:>{col_width}}" for m in modes)
     print("\n" + header)
     print("-" * len(header))
@@ -260,34 +269,6 @@ def _print_comparison_report(
             "expected_chunk_ids."
         )
 
-    categories = sorted(
-        {cat for m in modes for cat in mode_metrics[m].get("by_category", {}).keys()}
-    )
-    if categories:
-        print("\nBy Category (content_hit_rate / best_cov / recall@k / mrr / ndcg@k):")
-        for cat in categories:
-            n_val = next(
-                (
-                    mode_metrics[m]["by_category"][cat]["count"]
-                    for m in modes
-                    if cat in mode_metrics[m]["by_category"]
-                ),
-                0,
-            )
-            print(f"  {cat} (n={n_val}):")
-            for m in modes:
-                group = mode_metrics[m]["by_category"].get(cat)
-                if not group:
-                    continue
-                print(
-                    f"    {m:<10} "
-                    f"hit={group['content_hit_rate']:.4f}  "
-                    f"best_cov={group['mean_best_term_coverage']:.4f}  "
-                    f"combined_cov={group['mean_combined_term_coverage']:.4f}  "
-                    f"recall@k={_fmt_metric(group['recall_at_k'])}  "
-                    f"mrr={_fmt_metric(group['mrr'])}  "
-                    f"ndcg@k={_fmt_metric(group['ndcg_at_k'])}"
-                )
 
 
 def _evaluate_mode(
@@ -484,9 +465,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--top-k",
-        type=int,
-        default=3,
-        help="number of top policy chunks to retrieve per question (default: 3)",
+        default="3",
+        help="comma-separated retrieval cutoffs (default: 3)",
     )
     parser.add_argument(
         "--threshold",
@@ -513,9 +493,14 @@ def main() -> int:
         default=None,
         help="optional path to write the full JSON evaluation report",
     )
+    parser.add_argument("--run-dir", type=Path, help="write offline report and metrics here")
     args = parser.parse_args()
 
-    if args.top_k <= 0:
+    try:
+        cutoffs = sorted({int(k) for k in args.top_k.split(",")})
+    except ValueError:
+        cutoffs = []
+    if not cutoffs or cutoffs[0] <= 0:
         log.error("invalid_top_k", top_k=args.top_k)
         return 2
     if not (0.0 < args.threshold <= 1.0):
@@ -543,154 +528,122 @@ def main() -> int:
             )
             return 2
 
+    if len({item["id"] for item in items}) != len(items):
+        log.error("duplicate_question_ids")
+        return 2
+
     if args.compare_results:
         try:
-            compare_specs = _parse_compare_specs(args.compare_results)
+            specs = _parse_compare_specs(args.compare_results)
         except ValueError as exc:
             log.error("invalid_compare_results", error=str(exc))
             return 2
+    else:
+        specs = [("search", args.search_results or BASE_DIR / "output" / args.dataset.name)]
 
-        mode_metrics: dict[str, dict[str, Any]] = {}
-        mode_questions: dict[str, list[dict[str, Any]]] = {}
-        for mode, path in compare_specs:
-            if not path.is_file():
-                log.error(
-                    "search_results_not_found", mode=mode, search_results=str(path)
-                )
+    sources = {}
+    sample = {}
+    min_coverage = None
+    for mode, path in specs:
+        if not path.is_file() or mode in sources:
+            log.error("invalid_search_source", mode=mode, path=str(path))
+            return 2
+        records, invalid = load_records(path)
+        if not records:
+            log.error("empty_search_results", path=str(path), invalid_lines=invalid)
+            return 2
+        sources[mode] = records
+        first = next(iter(records.values()))
+        if "min_term_coverage" in first:
+            if min_coverage is not None and min_coverage != first["min_term_coverage"]:
+                log.error("inconsistent_min_term_coverage")
                 return 2
-            results_by_id, invalid_search_lines = load_search_results(path)
-            if not results_by_id:
-                log.error(
-                    "empty_search_results",
-                    mode=mode,
-                    search_results=str(path),
-                    invalid_lines=invalid_search_lines,
-                )
-                return 2
+            min_coverage = first["min_term_coverage"]
+        if first.get("embedding_model"):
+            sample = first
+
+    runs = {}
+    for k in cutoffs:
+        questions, metrics = {}, {}
+        for mode, path in specs:
+            records = sources[mode]
+            results = {}
+            for item in items:
+                record = records.get(item["id"])
+                if record is None:
+                    continue  # _evaluate_mode reports the missing ID.
+                if record.get("top_k", k) == k:
+                    chunks = record["search_result"][:k]
+                else:
+                    chunks = record.get("smaller_results", {}).get(str(k))
+                    if chunks is None:
+                        log.error("cutoff_not_recorded", mode=mode, k=k, id=item["id"])
+                        return 2
+                results[item["id"]] = chunks
             evaluated = _evaluate_mode(
-                items,
-                results_by_id,
-                top_k=args.top_k,
-                threshold=args.threshold,
-                search_results_path=path,
+                items, results, top_k=k, threshold=args.threshold, search_results_path=path
             )
             if evaluated is None:
                 return 2
-            mode_questions[mode], mode_metrics[mode] = evaluated
-
-        _print_comparison_report(
-            mode_metrics,
-            top_k=args.top_k,
-            threshold=args.threshold,
-        )
-
-        if args.output is not None:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            payload = {
-                "config": {
-                    "dataset": str(args.dataset),
-                    "top_k": args.top_k,
-                    "threshold": args.threshold,
-                    "filter_ids_raw": (
-                        sorted(filter_ids) if filter_ids is not None else None
-                    ),
-                    "modes": list(mode_metrics.keys()),
-                },
-                "comparison": mode_metrics,
-                "modes": {
-                    mode: {
-                        "metrics": mode_metrics[mode],
-                        "questions": mode_questions[mode],
-                    }
-                    for mode in mode_metrics
-                },
-            }
-            args.output.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2),
-                encoding="utf-8",
+            questions[mode], metrics[mode] = evaluated
+            selected = [records[item["id"]] for item in items]
+            metrics[mode]["retrieval"] = latency(
+                row.get("retrieval_ms", {}).get(str(k)) for row in selected
             )
-            log.info("evaluation_report_written", output=str(args.output))
-        return 0
+            metrics[mode]["embedding_cache_hits"] = sum(bool(row.get("embedding_cached")) for row in selected)
+            metrics[mode]["embedding"] = latency(
+                row.get("embedding_ms") for row in selected if row.get("embedding_model") and not row.get("embedding_cached")
+            )
+        runs[k] = {"questions": questions, "metrics": metrics, "comparison": compare(questions)}
 
-    search_results_path = args.search_results or (
-        BASE_DIR / "output" / args.dataset.name
-    )
-    if not search_results_path.is_file():
-        log.error("search_results_not_found", search_results=str(search_results_path))
-        return 2
+    largest = cutoffs[-1]
+    metrics = runs[largest]["metrics"]
+    questions = runs[largest]["questions"]
+    if args.compare_results:
+        _print_comparison_report(metrics, top_k=largest, threshold=args.threshold)
+        print_summary(runs)
+    if args.inspect_eval or not args.compare_results:
+        for mode in sources:
+            print(mode)
+            _print_report(questions[mode], metrics[mode], top_k=largest,
+                          threshold=args.threshold, inspect_eval=args.inspect_eval)
 
-    search_results_by_id, invalid_search_lines = load_search_results(
-        search_results_path
-    )
-    if not search_results_by_id:
-        log.error(
-            "empty_search_results",
-            search_results=str(search_results_path),
-            invalid_lines=invalid_search_lines,
-        )
-        return 2
-
-    log.info(
-        "retrieval_evaluation_started",
-        dataset=str(args.dataset),
-        search_results=str(search_results_path),
-        question_count=len(items),
-        invalid_lines=invalid_lines,
-        invalid_search_lines=invalid_search_lines,
-        top_k=args.top_k,
-        threshold=args.threshold,
-        filter_ids_raw=sorted(filter_ids) if filter_ids is not None else None,
-        inspect_eval=args.inspect_eval,
-    )
-
-    evaluated = _evaluate_mode(
-        items,
-        search_results_by_id,
-        top_k=args.top_k,
-        threshold=args.threshold,
-        search_results_path=search_results_path,
-    )
-    if evaluated is None:
-        return 2
-    question_results, metrics = evaluated
-    failed_questions = 0
-    _print_report(
-        question_results,
-        metrics,
-        top_k=args.top_k,
-        threshold=args.threshold,
-        inspect_eval=args.inspect_eval,
-    )
-
-    if args.output is not None:
+    config = {
+        "dataset": str(args.dataset),
+        "top_k": largest,
+        "cutoffs": cutoffs,
+        "min_term_coverage": min_coverage,
+        "threshold": args.threshold,
+        "filter_ids_raw": sorted(filter_ids) if filter_ids else None,
+        "modes": list(sources),
+        "question_count": len(items),
+        "embedding_model": sample.get("embedding_model"),
+        "max_distance": sample.get("max_distance"),
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "sources": {mode: str(path.resolve()) for mode, path in specs},
+    }
+    if args.output:
+        payload = {"config": config, "by_k": runs}
+        if len(sources) == 1:
+            mode = next(iter(sources))
+            payload.update(metrics=metrics[mode], questions=questions[mode])
+        else:
+            payload.update(comparison=metrics, modes={
+                mode: {"metrics": metrics[mode], "questions": questions[mode]}
+                for mode in sources
+            })
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "config": {
-                "dataset": str(args.dataset),
-                "top_k": args.top_k,
-                "threshold": args.threshold,
-                "filter_ids_raw": (
-                    sorted(filter_ids) if filter_ids is not None else None
-                ),
-            },
-            "metrics": metrics,
-            "questions": question_results,
-        }
-        args.output.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        log.info("evaluation_report_written", output=str(args.output))
-
-    log.info(
-        "retrieval_evaluation_finished",
-        questions_evaluated=len(question_results),
-        failed_questions=failed_questions,
-        invalid_lines=invalid_lines,
-        content_hit_rate=metrics["content_hit_rate"],
-        mean_best_term_coverage=metrics["mean_best_term_coverage"],
-    )
-    return 1 if failed_questions else 0
+        args.output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        link(args.output)
+    if args.run_dir:
+        try:
+            config["git_revision"] = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=BASE_DIR, text=True, stderr=subprocess.DEVNULL
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            config["git_revision"] = None
+        write_reports(args.run_dir, config, runs)
+    return 0
 
 
 if __name__ == "__main__":

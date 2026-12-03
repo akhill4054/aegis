@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Retrieval evaluation</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f8;color:#162e42;font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1240px;margin:auto;padding:32px 4%}
+header,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0 0 8px}h1{font-size:28px;letter-spacing:-1px}h2{font-size:17px}
+small,.muted{color:#54697a}small{font-size:12px}
+section,article{background:white;padding:20px;border:1px solid #dae3ea;border-radius:12px;margin-top:16px;overflow:auto}
+.grid,.columns{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+.columns{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+article{border-top:4px solid var(--color);text-transform:capitalize}
+strong{display:block;font-size:30px}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+td,th{text-align:right;padding:8px;border-bottom:1px solid #e6edf2}
+td:first-child,th:first-child{text-align:left}
+th{font-weight:600;text-transform:capitalize}
+.bar{background:linear-gradient(to right,var(--fill) var(--pct),transparent var(--pct))}
+input,select{background:white;padding:9px 12px;border-radius:7px;border:1px solid #bdcbd5;color:inherit;font:inherit}
+input{flex:1;min-width:130px}
+details{border-top:1px solid #dde6ed;padding:12px 0}
+summary{cursor:pointer;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+summary:before{content:"›";font-size:20px}details[open]>summary:before{transform:rotate(90deg)}
+summary span{flex:1;min-width:160px}
+.hit,.miss{border-radius:5px;padding:4px 7px;font-size:12px;font-weight:600}
+.hit{color:#00604c;background:#ddf6ed}.miss{color:#9a391d;background:#fff0e9}
+.chunk{padding:12px;border:1px solid #dde6ed;border-radius:8px;margin:8px 0;overflow-wrap:anywhere}
+.chunk p{white-space:pre-wrap;max-height:240px;overflow:auto;margin-top:8px}
+#explorer{margin-top:16px}svg{width:100%;max-height:240px}
+</style>
+<main>
+<header><div><h1>Retrieval evaluation</h1><div id="meta" class="muted"></div></div>
+<label>Top K &nbsp;<select id="cutoff"></select></label></header>
+<div class="columns" id="cards"></div>
+<div class="grid">
+<section><h2>Content hit rate by K</h2><div id="trend"></div></section>
+<section><h2>Quality &amp; latency</h2><div id="quality"></div></section>
+</div>
+<section id="changes"></section>
+<div class="grid">
+<section><h2>Hit rate by category</h2><div id="categories"></div></section>
+<section><h2>Hit rate by document</h2><div id="documents"></div></section>
+</div>
+<section>
+<h2>Question explorer</h2>
+<div class="controls">
+<input type="search" id="query" placeholder="Search ID, question or answer" aria-label="Search questions">
+<select id="category" aria-label="Category"><option value="">All categories</option></select>
+<select id="status" aria-label="Outcome"><option value="">All outcomes</option>
+<option value="failed">Missed by all</option><option value="miss">Any miss</option></select>
+<small id="count"></small></div>
+<div id="explorer"></div>
+</section>
+</main>
+<script type="application/json" id="data">__REPORT_DATA__</script>
+<script>
+const el = id => document.getElementById(id);
+const {config, runs, questions, rows, matches} = JSON.parse(el('data').textContent);
+const {modes, cutoffs} = config;
+const colors = ['#285bc0','#b05414','#7953ba','#b33166','#00866a'];
+const color = i => colors[i % colors.length];
+const esc = value => String(value ?? '—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const pct = v => v == null ? 'N/A' : (100*v).toFixed(1)+'%';
+const num = v => v == null ? 'N/A' : v.toFixed(3);
+const group = q => q.category || 'unspecified';
+const cells = fn => modes.map(fn).join('');
+const table = (label,body) => '<table><thead><tr><th>'+label+'</th>'+
+  cells((m,i)=>`<th style="color:${color(i)}">${esc(m)}</th>`)+'</tr></thead><tbody>'+body+'</tbody></table>';
+el('meta').textContent = [config.dataset.split('/').pop(), questions.length+' questions',
+  'Answer threshold '+config.threshold, 'Keyword minimum '+pct(config.min_term_coverage), config.generated_at].join('  ·  ');
+for(const k of cutoffs) el('cutoff').add(new Option(k,k));
+el('cutoff').value = config.top_k;
+for(const c of [...new Set(questions.map(group))].sort()) el('category').add(new Option(c,c));
+if(modes.length>1) el('status').add(new Option('Only one mode hit','unique'));
+if(modes.some(m=>m==='hybrid') && modes.length>1){
+  el('status').add(new Option('Hybrid regressions','losses'));
+  el('status').add(new Option('Hybrid gains','wins'));
+}
+
+function drawTrend(){
+  const x = i => cutoffs.length===1 ? 225 : 50+i*360/(cutoffs.length-1);
+  const y = v => 175-155*v;
+  let svg = '<svg viewBox="0 0 440 210" role="img" aria-label="Hit rates by cutoff">';
+  for(const v of [0,.25,.5,.75,1]){
+    svg+=`<path d="M45 ${y(v)} H420" stroke="#e1e8ed"/><text x="0" y="${y(v)+4}" font-size="11">${v*100}%</text>`;
+  }
+  cutoffs.forEach((k,i)=>svg+=`<text x="${x(i)}" y="198" text-anchor="middle" font-size="12">K=${k}</text>`);
+  svg+=cells((m,i)=>{
+    const rates = cutoffs.map(k=>runs[k].metrics[m].content_hit_rate);
+    const points = rates.map((v,j)=>x(j)+','+y(v)).join(' ');
+    return `<polyline points="${points}" stroke="${color(i)}" stroke-width="2.5" fill="none"/>`+
+      rates.map((v,j)=>`<circle cx="${x(j)}" cy="${y(v)}" r="4" fill="${color(i)}"><title>${esc(m)} ${pct(v)}</title></circle>`).join('');
+  });
+  el('trend').innerHTML = svg+'</svg>'+table('K',cutoffs.map(k=>
+    '<tr><td>'+k+'</td>'+cells(m=>'<td>'+pct(runs[k].metrics[m].content_hit_rate)+'</td>')+'</tr>').join(''));
+}
+
+function render(){
+  const k = el('cutoff').value;
+  const {metrics,comparison} = runs[k];
+  el('cards').innerHTML = cells((m,i)=>`<article style="--color:${color(i)}">${esc(m)}
+    <strong>${pct(metrics[m].content_hit_rate)}</strong><small>Content hits${modes.length>1?' · '+comparison.unique_hits[m].length+' unique':''}</small></article>`);
+  const fields = [['Combined hit','combined_coverage_hit_rate'],['Best coverage','mean_best_term_coverage'],
+    ['Combined coverage','mean_combined_term_coverage'],['Document hit','document_code_hit_rate'],
+    ['Zero results ↓','zero_result_rate'],['Recall','recall_at_k',num],['MRR','mrr',num],['nDCG','ndcg_at_k',num]];
+  let body = fields.map(([label,key,format=pct])=>'<tr><td>'+label+'</td>'+cells((m,i)=>{
+    const v=metrics[m][key];
+    return `<td class="bar" style="--fill:${color(i)}20;--pct:${100*(v||0)}%">${format(v)}</td>`;
+  })+'</tr>').join('');
+  for(const key of ['retrieval','embedding']){
+    body+='<tr><td>'+key+' p50 / p95 (ms)</td>'+cells(m=>{
+      const v=metrics[m][key];
+      return '<td>'+(v.p50_ms==null?'N/A':v.p50_ms.toFixed(1)+' / '+v.p95_ms.toFixed(1))+'</td>';
+    })+'</tr>';
+  }
+  el('quality').innerHTML=table('Metric',body)+`<small>Ranking metrics use ${metrics[modes[0]].id_eval_count} questions with expected chunk IDs. Retrieval excludes embedding time. Cached embeddings excluded from timing: ${Math.max(...modes.map(m=>metrics[m].embedding_cache_hits||0))}.</small>`;
+  el('changes').innerHTML='<h2>Content hits at K = '+k+'</h2>'+
+    Object.entries(comparison.hybrid_vs).map(([m,p])=>
+      `<p>Hybrid vs ${esc(m)} &nbsp; <b>${p.delta_pp>0?'+':''}${p.delta_pp} pp</b> · ${p.wins.length} wins · ${p.losses.length} losses · ${p.ties.length} ties</p>`).join('')+
+    `<div class="muted">${comparison.all_missed.length} missed by all. A hit requires one chunk to meet the expected answer’s term coverage threshold.</div>`;
+  for(const [id,key] of [['categories','by_category'],['documents','by_document_code']]){
+    el(id).innerHTML=table('Group (n)',Object.entries(metrics[modes[0]][key]).map(([name,g])=>
+      `<tr><td>${esc(name)} (${g.count})</td>`+cells(m=>{
+        const v=metrics[m][key][name].content_hit_rate;
+        return `<td style="background:rgba(0,154,121,${v*.32})">${pct(v)}</td>`;
+      })+'</tr>').join(''));
+  }
+  explore();
+}
+
+function chunk(c,m){
+  const score = m==='keyword'?'keyword_score':m==='hybrid'?'rrf_score':'distance';
+  return `<div class="chunk"><b>#${c.rank} · ${esc(c.document_code)} / ${esc(c.chunk_id)}</b>
+    <br>${esc(c.title)}<br><small>${score} ${esc(c[score])} · ${pct(c.term_coverage)} coverage</small>
+    <p>${esc(c.content)}</p>Matched: ${esc(c.matched_terms.join(', ')||'—')}
+    <br>Missing: ${esc(c.missing_terms.join(', ')||'—')}
+    <br>Missing numbers: ${esc(c.missing_numbers.join(', ')||'—')}
+    ${c.possible_negation_mismatch?'<br>Possible negation mismatch':''}</div>`;
+}
+
+function explore(){
+  const k=el('cutoff').value, status=el('status').value, category=el('category').value;
+  const query=el('query').value.toLowerCase();
+  const list=el('explorer');
+  list.replaceChildren();
+  questions.forEach((q,i)=>{
+    if(category && category!==group(q)) return;
+    if(![q.id,q.question,q.expected_answer].join(' ').toLowerCase().includes(query)) return;
+    const chunks=m=>rows[k][m][i].map(ref=>matches[ref]);
+    const ranks=modes.map(m=>chunks(m).find(c=>c.is_match)?.rank);
+    const hits=ranks.filter(Boolean).length;
+    if(status==='failed' && hits || status==='miss' && hits===modes.length || status==='unique' && hits!==1) return;
+    if(['losses','wins'].includes(status) && !Object.values(runs[k].comparison.hybrid_vs).some(p=>p[status].includes(q.id))) return;
+    const row=document.createElement('details');
+    row.innerHTML=`<summary><b>${esc(q.id)}</b><span>${esc(q.question)}</span>`+
+      cells((m,j)=>`<div class="${ranks[j]?'hit':'miss'}">${esc(m)} · ${ranks[j]?'#'+ranks[j]:'Miss'}</div>`)+'</summary>';
+    row.addEventListener('toggle',()=>{
+      if(!row.open || row.children.length>1) return;
+      row.insertAdjacentHTML('beforeend',`<p><b>Expected</b> · ${esc(q.expected_answer)}</p>
+        <small>${esc(group(q))} · Document ${esc(q.expected_document_code)} · Chunks ${esc(q.expected_chunk_ids.join(', ')||'—')}</small>
+        <div class="columns">`+cells(m=>'<div><b>'+esc(m)+'</b>'+(chunks(m).map(c=>chunk(c,m)).join('')||'<p>No results</p>')+'</div>')+'</div>');
+    });
+    list.append(row);
+  });
+  el('count').textContent=list.children.length+' of '+questions.length;
+}
+el('cutoff').onchange=render;
+for(const id of ['query','category','status']) el(id).oninput=explore;
+drawTrend();
+render();
+</script>
+</html>
