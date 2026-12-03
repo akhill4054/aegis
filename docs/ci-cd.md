@@ -78,6 +78,8 @@ and **GCP_WORKLOAD_IDENTITY_PROVIDER** (full provider resource name).
 
 ## First release in an empty project
 
+For a dev-only rollout, use the [Phase 6E checklist](dev-rollout.md) and defer production steps.
+
 These are operator steps for a separately approved rollout. The workflows
 cannot provision their own trust, state buckets or initial services.
 
