@@ -103,6 +103,23 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 
 		candidate := stateString(state, "candidate_answer")
 
+		// Initial generation already saw the user message. Share its text only
+		// with validation and any subsequent revision in this invocation.
+		if input := ctx.UserContent(); input != nil {
+			var parts []string
+			for _, part := range input.Parts {
+				if part != nil && !part.Thought && strings.TrimSpace(part.Text) != "" {
+					parts = append(parts, part.Text)
+				}
+			}
+			if len(parts) > 0 {
+				if err := state.Set("temp:question", strings.Join(parts, "\n")); err != nil {
+					yield(nil, fmt.Errorf("set question: %w", err))
+					return
+				}
+			}
+		}
+
 		// First validation.
 		if !yield(w.statusEvent(ctx, "validating"), nil) {
 			return

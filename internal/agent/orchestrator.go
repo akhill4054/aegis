@@ -24,6 +24,7 @@ If essential details are missing, ask a focused clarification question. Never in
 When revising, correct the draft using the validator's feedback. Preserve supported details.
 Return only the user-facing answer. Keep tools, Skills, and internal review private.
 
+Original question for revision (if any): {temp:question?}
 Draft for revision (if any): {candidate_answer}
 `
 
