@@ -40,13 +40,8 @@ jobs:
           account: ${{ vars.GCP_SERVICE_ACCOUNT }}
       - name: Plan using non-secret environment inputs
         shell: bash
-        env:
-          CONFIG: ${{ vars.TF_VARS_JSON }}
         run: |
           umask 077
-          jq -e --arg project "$PROJECT" 'type == "object" and .project_id == $project' \
-            <<< "$CONFIG" > /dev/null
-          printf '%s' "$CONFIG" > "$RUNNER_TEMP/stack.tfvars.json"
           cd "infra/terraform/envs/$STACK"
           terraform plan -no-color -input=false -lock-timeout=2m \
             -var-file="$RUNNER_TEMP/stack.tfvars.json" -out="$RUNNER_TEMP/plan.tfplan" \
@@ -74,8 +69,8 @@ jobs:
             exit 1
           }
           digest=$(sha256sum "$plan" | cut -d' ' -f1)
-          path="gs://$BUCKET/$PREFIX/plans/$PROJECT/$GITHUB_RUN_ID/$digest"
+          path="gs://$BUCKET/$PREFIX/plans/$PROJECT/$CONFIG_HASH/$GITHUB_RUN_ID/$digest"
           terraform show -no-color "$plan" > "$RUNNER_TEMP/review.txt"
           gcloud storage cp --if-generation-match=0 "$RUNNER_TEMP/review.txt" "$path/review.txt"
           gcloud storage cp --if-generation-match=0 "$plan" "$path/plan.tfplan"
-          printf 'Review privately at `%s/review.txt`\n\nSHA-256 `%s`\n' "$path" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf "Review privately at \`%s/review.txt\`\n\nSHA-256 \`%s\`\n" "$path" "$digest" >> "$GITHUB_STEP_SUMMARY"
