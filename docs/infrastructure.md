@@ -25,7 +25,7 @@ flowchart LR
 ```
 
 The diagram shows alternatives. Each environment selects one PostgreSQL
-backend and one chat model. The current server always uses Ollama embeddings.
+backend and one chat model. The server defaults to Ollama embeddings.
 Cloud Run hosts one server per enabled environment. Its proxy sidecar exists
 only with managed SQL. PostgreSQL stores ADK sessions, audit and feedback
 records, policy documents and vectors. The ingestion and evaluation tools
@@ -103,7 +103,7 @@ can incur charges.
 | `LLM_PROVIDER` | Explicit `vertex_ai` or `ollama` takes precedence. When blank, `USE_LOCAL_MODEL=true` selects Ollama and the default is Vertex AI. |
 | `OLLAMA_CHAT_BASE_URL` | Optional Ollama chat endpoint. Defaults to `OLLAMA_BASE_URL`. Ollama chat still requires `LOCAL_MODEL_THINK`. |
 | `OLLAMA_EMBEDDING_BASE_URL` | Optional embedding endpoint. Defaults independently to `OLLAMA_BASE_URL`. |
-| `EMBEDDING_PROVIDER` | Defaults to `ollama`. Selecting `vertex_ai` fails during configuration pending corpus compatibility checks. |
+| `EMBEDDING_PROVIDER` | Defaults to `ollama`. Set `vertex_ai` (alias `vertex-ai`) for Gemini embeddings. |
 | `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` | Supply the existing corpus model. Dimensions default to 768. |
 | `EMBEDDING_LOCATION` | Defaults to `GOOGLE_CLOUD_LOCATION`. Ollama ignores this setting. |
 
@@ -166,9 +166,9 @@ are explicit and independent of the environment.
 
 The Cloud Run module maps these choices to networking, IAM and the existing
 Go configuration. Local processes use their own environment variables.
-The application currently supports Ollama embeddings only, with a 768-dimensional
+The application supports Ollama and Vertex AI embeddings with a 768-dimensional
 database schema. Its custom chat path uses Ollama's OpenAI-compatible interface
-and defaults to the embedding origin. Keep the existing embedding model
+and defaults to the shared Ollama origin. Keep the existing embedding model
 until a coordinated re-embedding migration. Firebase remains external.
 
 Keep credentials, database URLs and secret payloads out of Terraform, including
@@ -176,8 +176,7 @@ local variable files. Use Secret Manager version references for Cloud Run.
 
 ## Configuration profiles
 
-The Terraform inputs are independent. The matrix describes code paths in
-the current server, not successful live deployments. Each row covers both
+The Terraform inputs are independent. The matrix describes the current Terraform Cloud Run module. Each row covers both
 embedding choices, giving eight combinations.
 
 | PostgreSQL | Chat | Custom embeddings (Ollama) | Vertex AI embeddings |
@@ -195,7 +194,7 @@ There is no configurable bearer token or generic gateway
 adapter. Cloud Run requires HTTPS. Use network access controls and trusted
 certificates. If an endpoint requires credentials the client cannot supply,
 do not deploy against it. Selecting Vertex embeddings can enable its API and
-IAM grant, but the service precondition rejects this unsupported runtime.
+IAM grant, but the service precondition still blocks this choice in Terraform.
 
 ### Vertex AI location and model
 
@@ -254,12 +253,14 @@ The examples leave federation, alerts and repository promotion access off.
 Review those choices before rollout. A custom database still needs a runtime
 DATABASE_URL secret in Cloud Run.
 
-### Vertex embedding adapter (inactive)
+### Vertex embedding adapter
 
 The [Vertex adapter](../internal/embeddings/vertex.go) targets
 `gemini-embedding-001` at 768 dimensions with Application Default Credentials,
 `GOOGLE_CLOUD_PROJECT` and `EMBEDDING_LOCATION` (defaults to
-`GOOGLE_CLOUD_LOCATION`). Configuration and Cloud Run still block activation.
+`GOOGLE_CLOUD_LOCATION`). Set `EMBEDDING_PROVIDER=vertex_ai` and
+`EMBEDDING_MODEL=gemini-embedding-001` in the application environment.
+Ollama endpoints are only required for clients that use Ollama.
 Keep the current Ollama settings until the corpus and retrieval threshold
 have been verified for the new model. There is no cross-provider fallback.
 

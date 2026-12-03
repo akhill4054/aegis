@@ -43,7 +43,7 @@ See the [CI/CD runbook](docs/ci-cd.md) for GitHub setup, releases and rollback, 
 - Go `1.26.12` or later
 - PostgreSQL with the `pgvector` extension
 - Existing Firebase Authentication project for the HTTP server
-- Ollama for embeddings and optionally chat
+- Ollama or Vertex AI for embeddings and chat
 - Vertex AI for Gemini chat and Cloud DLP with an existing KMS key for cloud PII protection when selected
 - Application Default Credentials (ADC) for Google integrations
 - [`air`](https://github.com/air-verse/air) for live reload (`go install github.com/air-verse/air@latest`)
