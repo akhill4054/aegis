@@ -6,20 +6,17 @@ locals {
     HOST                  = "0.0.0.0"
     GOOGLE_CLOUD_PROJECT  = var.project_id
     GOOGLE_CLOUD_LOCATION = local.vertex_location
+    LLM_PROVIDER          = var.llm_provider
     GEMINI_MODEL          = var.config.gemini_model
     DLP_MODE              = "cloud"
     DLP_KEY_NAME          = var.dlp_key_name
-    USE_LOCAL_MODEL       = tostring(var.llm_provider == "custom")
-    OLLAMA_BASE_URL       = trimsuffix(var.config.ollama_base_url, "/")
-    EMBEDDING_PROVIDER    = "ollama"
-    EMBEDDING_MODEL       = "nomic-embed-text"
-    EMBEDDING_DIMENSIONS  = "768"
-    }, var.llm_provider == "custom" ? {
-    LOCAL_MODEL       = var.config.local_model
-    LOCAL_MODEL_THINK = tostring(var.config.local_model_think)
-    } : {},
+    EMBEDDING_PROVIDER    = var.embedding_provider
+    EMBEDDING_MODEL       = var.config.embedding_model
+    EMBEDDING_DIMENSIONS  = tostring(var.config.embedding_dimensions)
+    EMBEDDING_LOCATION    = coalesce(var.config.embedding_location, local.vertex_location)
+    },
+    var.config.policy_max_distance == null ? {} : { POLICY_MAX_DISTANCE = tostring(var.config.policy_max_distance) },
     var.config.firebase_project_id == null ? {} : { FIREBASE_PROJECT_ID = var.config.firebase_project_id },
-    var.config.ollama_chat_base_url == null ? {} : { OLLAMA_CHAT_BASE_URL = trimsuffix(var.config.ollama_chat_base_url, "/") },
     var.config.database_startup_timeout_seconds == 0 ? {} : { DATABASE_STARTUP_TIMEOUT_SECONDS = tostring(var.config.database_startup_timeout_seconds) },
     var.config.audit_store_raw ? {} : { AUDIT_STORE_RAW = "false" },
     var.config.adk_auto_migrate ? {} : { ADK_AUTO_MIGRATE = "false" },
@@ -153,18 +150,12 @@ resource "google_cloud_run_v2_service" "server" {
     ignore_changes = [template[0].containers[0].image, traffic]
 
     precondition {
-      condition     = var.embedding_provider == "custom"
-      error_message = "The server currently supports only Ollama embeddings."
-    }
-
-    precondition {
-      condition     = var.llm_provider != "custom" || trimspace(var.config.local_model) != ""
-      error_message = "Set local_model for the Ollama chat provider."
+      condition     = var.llm_provider == "vertex_ai" && var.embedding_provider == "vertex_ai"
+      error_message = "Cloud Run requires Vertex AI for both chat and embeddings."
     }
 
     precondition {
       condition = (
-        var.llm_provider != "vertex_ai" ||
         var.config.gemini_model != "gemini-3.5-flash-lite" ||
         contains(["global", "us", "eu", "asia-south1"], local.vertex_location)
       )

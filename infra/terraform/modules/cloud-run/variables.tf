@@ -63,8 +63,10 @@ variable "config" {
     proxy_digest                     = optional(string)
     database_secret_version          = string
     wrapped_key_version              = string
-    ollama_base_url                  = string
-    ollama_chat_base_url             = optional(string)
+    embedding_model                  = optional(string, "gemini-embedding-001")
+    embedding_dimensions             = optional(number, 768)
+    embedding_location               = optional(string)
+    policy_max_distance              = optional(number)
     firebase_project_id              = optional(string)
     database_startup_timeout_seconds = optional(number, 0)
     audit_store_raw                  = optional(bool, true)
@@ -72,8 +74,6 @@ variable "config" {
     invoker_service_accounts         = optional(set(string), [])
     gemini_model                     = string
     vertex_location                  = optional(string)
-    local_model                      = optional(string, "")
-    local_model_think                = optional(bool, true)
     max_instances                    = number
   })
   nullable = false
@@ -95,12 +95,23 @@ variable "config" {
   }
 
   validation {
-    condition = (
-      can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$", var.config.ollama_base_url)) &&
-      (var.config.ollama_chat_base_url == null || can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$", var.config.ollama_chat_base_url))) &&
-      try(trimspace(var.config.gemini_model) != "", false)
-    )
-    error_message = "Provide credential-free HTTPS Ollama origins and the Gemini model required by the Go configuration."
+    condition     = try(trimspace(var.config.gemini_model) != "", false) && var.config.embedding_model == "gemini-embedding-001"
+    error_message = "Provide a Gemini chat model and use gemini-embedding-001 for embeddings."
+  }
+
+  validation {
+    condition     = var.config.embedding_dimensions == 768
+    error_message = "The current policy_chunks schema requires 768 embedding dimensions."
+  }
+
+  validation {
+    condition     = var.config.embedding_location == null || can(regex("^[a-z][a-z0-9-]*$", var.config.embedding_location))
+    error_message = "Use a Vertex AI embedding location identifier, not a URL."
+  }
+
+  validation {
+    condition     = var.config.policy_max_distance == null ? true : var.config.policy_max_distance > 0 && var.config.policy_max_distance <= 2
+    error_message = "Set policy_max_distance to a positive cosine distance up to 2."
   }
 
   validation {

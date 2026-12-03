@@ -5,8 +5,10 @@ variable "cloud_run" {
     proxy_digest                     = optional(string)
     database_secret_version          = string
     wrapped_key_version              = string
-    ollama_base_url                  = string
-    ollama_chat_base_url             = optional(string)
+    embedding_model                  = optional(string, "gemini-embedding-001")
+    embedding_dimensions             = optional(number, 768)
+    embedding_location               = optional(string)
+    policy_max_distance              = optional(number)
     firebase_project_id              = optional(string)
     database_startup_timeout_seconds = optional(number, 0)
     audit_store_raw                  = optional(bool, true)
@@ -14,8 +16,6 @@ variable "cloud_run" {
     invoker_service_accounts         = optional(set(string), [])
     gemini_model                     = string
     vertex_location                  = optional(string)
-    local_model                      = optional(string, "")
-    local_model_think                = optional(bool, true)
     max_instances                    = optional(number, 1)
   })
   default = null

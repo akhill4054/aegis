@@ -37,8 +37,8 @@ variable "llm_provider" {
   nullable    = false
 
   validation {
-    condition     = contains(["vertex_ai", "custom"], var.llm_provider)
-    error_message = "Choose vertex_ai or custom."
+    condition     = var.llm_provider == "vertex_ai"
+    error_message = "Cloud deployments require llm_provider = vertex_ai."
   }
 }
 
@@ -48,8 +48,8 @@ variable "embedding_provider" {
   nullable    = false
 
   validation {
-    condition     = contains(["vertex_ai", "custom"], var.embedding_provider)
-    error_message = "Choose vertex_ai or custom."
+    condition     = var.embedding_provider == "vertex_ai"
+    error_message = "Cloud deployments require embedding_provider = vertex_ai."
   }
 }
 
