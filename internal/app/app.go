@@ -73,7 +73,7 @@ func New(ctx context.Context) (*App, error) {
 	)
 
 	knowledgeService := search.NewKnowledgeService(
-		searchrepo.NewKnowledgeRepository(pool),
+		searchrepo.NewKnowledgeRepository(pool, cfg.PolicyMinTermCoverage),
 		piiService,
 		embedder,
 		cfg.PolicyMaxDistance,

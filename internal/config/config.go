@@ -13,16 +13,17 @@ import (
 )
 
 const (
-	defaultHost                = "127.0.0.1"
-	defaultPort                = 8080
-	defaultAppEnv              = "local"
-	defaultLogLevel            = "INFO"
-	defaultLocalModel          = "ollama_chat/qwen3.5:9b"
-	defaultDLPMode             = "cloud"
-	ProviderOllama             = "ollama"
-	ProviderVertexAI           = "vertex_ai"
-	defaultEmbeddingDimensions = 768
-	defaultPolicyMaxDistance   = 0.50
+	defaultHost                  = "127.0.0.1"
+	defaultPort                  = 8080
+	defaultAppEnv                = "local"
+	defaultLogLevel              = "INFO"
+	defaultLocalModel            = "ollama_chat/qwen3.5:9b"
+	defaultDLPMode               = "cloud"
+	ProviderOllama               = "ollama"
+	ProviderVertexAI             = "vertex_ai"
+	defaultEmbeddingDimensions   = 768
+	defaultPolicyMinTermCoverage = 0.30
+	defaultPolicyMaxDistance     = 0.50
 )
 
 type Config struct {
@@ -54,6 +55,7 @@ type Config struct {
 	EmbeddingModel         string
 	EmbeddingDimensions    int
 	PolicyMaxDistance      float64
+	PolicyMinTermCoverage  float64
 }
 
 func loadEnv() error {
@@ -221,6 +223,15 @@ func loadShared(getenv func(string) string) (Config, error) {
 		policyMaxDistance = parsed
 	}
 
+	minCoverage := defaultPolicyMinTermCoverage
+	if value := strings.TrimSpace(getenv("POLICY_MIN_TERM_COVERAGE")); value != "" {
+		parsed, err := strconv.ParseFloat(value, 64)
+		if err != nil || !(parsed >= 0 && parsed <= 1) {
+			return Config{}, fmt.Errorf("POLICY_MIN_TERM_COVERAGE must be between 0 and 1")
+		}
+		minCoverage = parsed
+	}
+
 	auditRaw, err := defaultTrue(getenv, "AUDIT_STORE_RAW")
 	if err != nil {
 		return Config{}, err
@@ -265,6 +276,7 @@ func loadShared(getenv func(string) string) (Config, error) {
 		EmbeddingModel:         embeddingModel,
 		EmbeddingDimensions:    embeddingDimensions,
 		PolicyMaxDistance:      policyMaxDistance,
+		PolicyMinTermCoverage:  minCoverage,
 	}, nil
 }
 

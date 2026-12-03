@@ -40,4 +40,5 @@ type PolicySearchResult struct {
 	Metadata         map[string]any
 	Distance         float64
 	RRFScore         float64
+	KeywordScore     float64 `json:"keyword_score,omitempty"`
 }
