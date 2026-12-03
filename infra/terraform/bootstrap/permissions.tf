@@ -5,7 +5,7 @@ resource "google_project_iam_custom_role" "refresh" {
   project = each.value.project_id
   role_id = "aegis_${each.key}_tf_refresh"
   title   = "Aegis ${each.key} Terraform refresh"
-  permissions = [
+  permissions = concat([
     "artifactregistry.repositories.get",
     "artifactregistry.repositories.getIamPolicy",
     "cloudkms.cryptoKeys.getIamPolicy",
@@ -30,7 +30,7 @@ resource "google_project_iam_custom_role" "refresh" {
     "serviceusage.services.get",
     "serviceusage.services.list",
     "serviceusage.services.use",
-  ]
+  ], each.value.cloud_sql_iam ? ["cloudsql.users.list"] : [])
 }
 
 resource "google_project_iam_member" "refresh" {

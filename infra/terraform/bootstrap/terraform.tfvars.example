@@ -8,6 +8,7 @@ github_repository_id = "NUMERIC_REPOSITORY_ID"
 # registry_ready = true
 # service_ready = true  # requires registry_ready
 # cloud_sql_ready = true  # managed PostgreSQL only
+# cloud_sql_iam = true    # allow IAM database user refresh even before enabling apply
 stacks = {
   dev = {
     project_id   = "YOUR_DEV_PROJECT_ID"

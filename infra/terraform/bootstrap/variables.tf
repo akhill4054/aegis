@@ -28,6 +28,7 @@ variable "stacks" {
     registry_ready  = optional(bool, false)
     service_ready   = optional(bool, false)
     cloud_sql_ready = optional(bool, false)
+    cloud_sql_iam   = optional(bool, false)
   }))
   nullable = false
 
