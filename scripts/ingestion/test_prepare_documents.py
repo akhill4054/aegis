@@ -9,7 +9,9 @@ from scripts.ingestion import prepare_documents
 class TestPrepareDocumentsHelpers(unittest.TestCase):
     def test_is_junk_text(self):
         self.assertFalse(prepare_documents.is_junk_text(""))
-        self.assertFalse(prepare_documents.is_junk_text("Normal policy text.\nNew line."))
+        self.assertFalse(
+            prepare_documents.is_junk_text("Normal policy text.\nNew line.")
+        )
         self.assertTrue(prepare_documents.is_junk_text("bad\x00binary"))
         self.assertTrue(prepare_documents.is_junk_text("\x01\x02\x03abc"))
 
