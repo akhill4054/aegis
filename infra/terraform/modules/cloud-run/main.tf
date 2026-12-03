@@ -15,6 +15,10 @@ locals {
     EMBEDDING_DIMENSIONS  = tostring(var.config.embedding_dimensions)
     EMBEDDING_LOCATION    = coalesce(var.config.embedding_location, local.vertex_location)
     },
+    # Only the loopback hop is plaintext. The sidecar authenticates as the runtime identity.
+    var.cloud_sql == null ? {} : {
+      DATABASE_URL = "postgresql://${urlencode(var.cloud_sql.database_user)}@127.0.0.1:5432/${var.cloud_sql.database_name}?sslmode=disable"
+    },
     var.config.policy_max_distance == null ? {} : { POLICY_MAX_DISTANCE = tostring(var.config.policy_max_distance) },
     var.config.firebase_project_id == null ? {} : { FIREBASE_PROJECT_ID = var.config.firebase_project_id },
     var.config.database_startup_timeout_seconds == 0 ? {} : { DATABASE_STARTUP_TIMEOUT_SECONDS = tostring(var.config.database_startup_timeout_seconds) },
@@ -22,10 +26,10 @@ locals {
     var.config.adk_auto_migrate ? {} : { ADK_AUTO_MIGRATE = "false" },
   )
 
-  secret_versions = {
-    DATABASE_URL    = var.config.database_secret_version
-    DLP_WRAPPED_KEY = var.config.wrapped_key_version
-  }
+  secret_versions = merge(
+    { DLP_WRAPPED_KEY = var.config.wrapped_key_version },
+    var.cloud_sql == null ? { DATABASE_URL = var.config.database_secret_version } : {},
+  )
 }
 
 resource "google_cloud_run_v2_service" "server" {
@@ -121,7 +125,7 @@ resource "google_cloud_run_v2_service" "server" {
         name  = "cloud-sql-proxy"
         image = var.config.proxy_digest == null ? null : "gcr.io/cloud-sql-connectors/cloud-sql-proxy@${var.config.proxy_digest}"
         args = [
-          "--private-ip", "--address=127.0.0.1", "--port=5432",
+          "--auto-iam-authn", "--private-ip", "--address=127.0.0.1", "--port=5432",
           "--lazy-refresh", # CPU can be throttled between requests.
           "--health-check", "--http-address=0.0.0.0", "--http-port=9090",
           "--structured-logs", containers.value.connection_name,
@@ -160,6 +164,11 @@ resource "google_cloud_run_v2_service" "server" {
         contains(["global", "us", "eu", "asia-south1"], local.vertex_location)
       )
       error_message = "Select a supported Gemini 3.5 Flash-Lite vertex_location for your billing mode and data residency requirements."
+    }
+
+    precondition {
+      condition     = var.cloud_sql == null ? can(regex("^[1-9][0-9]*$", var.config.database_secret_version)) : var.config.database_secret_version == null
+      error_message = "Pin database_secret_version to a positive numeric version for custom PostgreSQL only. Omit it for Cloud SQL IAM authentication."
     }
 
     precondition {

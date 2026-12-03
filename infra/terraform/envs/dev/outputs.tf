@@ -36,5 +36,6 @@ output "cloud_sql" {
   value = local.use_cloud_sql ? {
     connection_name = module.cloud_sql[0].connection_name
     database_name   = module.cloud_sql[0].database_name
+    database_user   = module.cloud_sql[0].database_user
   } : null
 }

@@ -14,6 +14,10 @@ variable "network" {
   type = string
 }
 
+variable "runtime_email" {
+  type = string
+}
+
 variable "production" {
   type = bool
 }
@@ -33,6 +37,11 @@ resource "google_sql_database_instance" "postgres" {
     connector_enforcement       = "REQUIRED"
     disk_type                   = "PD_SSD"
     disk_autoresize             = true
+
+    database_flags {
+      name  = "cloudsql.iam_authentication"
+      value = "on"
+    }
 
     ip_configuration {
       ipv4_enabled    = false
@@ -58,6 +67,18 @@ resource "google_sql_database" "aegis" {
   instance        = google_sql_database_instance.postgres.name
   name            = "aegis"
   deletion_policy = var.production ? "PREVENT" : "DELETE"
+}
+
+# PostgreSQL IAM service account usernames omit the final domain suffix.
+resource "google_sql_user" "runtime" {
+  project  = var.project_id
+  instance = google_sql_database_instance.postgres.name
+  name     = trimsuffix(var.runtime_email, ".gserviceaccount.com")
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
+output "database_user" {
+  value = google_sql_user.runtime.name
 }
 
 output "connection_name" {

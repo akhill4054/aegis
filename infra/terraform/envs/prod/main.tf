@@ -20,10 +20,10 @@ module "registry" {
 
 # Only containers are managed here. Versions are supplied outside Terraform.
 resource "google_secret_manager_secret" "runtime" {
-  for_each = {
-    DATABASE_URL    = "database-url"
-    DLP_WRAPPED_KEY = "dlp-wrapped-key"
-  }
+  for_each = merge(
+    { DLP_WRAPPED_KEY = "dlp-wrapped-key" },
+    local.use_cloud_sql ? {} : { DATABASE_URL = "database-url" },
+  )
 
   project   = var.project_id
   secret_id = "${local.name_prefix}-${each.value}"

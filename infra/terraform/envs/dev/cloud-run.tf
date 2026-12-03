@@ -3,7 +3,7 @@ variable "cloud_run" {
   type = object({
     image_digest                     = string
     proxy_digest                     = optional(string)
-    database_secret_version          = string
+    database_secret_version          = optional(string)
     wrapped_key_version              = string
     embedding_model                  = optional(string, "gemini-embedding-001")
     embedding_dimensions             = optional(number, 768)
@@ -37,8 +37,12 @@ module "cloud_run" {
   llm_provider       = var.llm_provider
   embedding_provider = var.embedding_provider
   vpc                = local.vpc
-  cloud_sql          = local.use_cloud_sql ? { connection_name = module.cloud_sql[0].connection_name } : null
-  config             = var.cloud_run
+  cloud_sql = local.use_cloud_sql ? {
+    connection_name = module.cloud_sql[0].connection_name
+    database_name   = module.cloud_sql[0].database_name
+    database_user   = module.cloud_sql[0].database_user
+  } : null
+  config = var.cloud_run
 
   depends_on = [module.iam, module.cloud_sql]
 }

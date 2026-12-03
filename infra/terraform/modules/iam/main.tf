@@ -13,7 +13,7 @@ resource "google_service_account" "deploy" {
 locals {
   runtime_roles = toset(concat(
     ["roles/dlp.user"],
-    var.use_cloud_sql ? ["roles/cloudsql.client"] : [],
+    var.use_cloud_sql ? ["roles/cloudsql.client", "roles/cloudsql.instanceUser"] : [],
   ))
 }
 

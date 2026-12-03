@@ -53,6 +53,8 @@ variable "vpc" {
 variable "cloud_sql" {
   type = object({
     connection_name = string
+    database_name   = string
+    database_user   = string
   })
   default = null
 }
@@ -61,7 +63,7 @@ variable "config" {
   type = object({
     image_digest                     = string
     proxy_digest                     = optional(string)
-    database_secret_version          = string
+    database_secret_version          = optional(string)
     wrapped_key_version              = string
     embedding_model                  = optional(string, "gemini-embedding-001")
     embedding_dimensions             = optional(number, 768)
@@ -87,11 +89,8 @@ variable "config" {
   }
 
   validation {
-    condition = alltrue([
-      for version in [var.config.database_secret_version, var.config.wrapped_key_version] :
-      can(regex("^[1-9][0-9]*$", version))
-    ])
-    error_message = "Pin both Secret Manager references to positive numeric versions."
+    condition     = can(regex("^[1-9][0-9]*$", var.config.wrapped_key_version))
+    error_message = "Pin the wrapped key to a positive numeric secret version."
   }
 
   validation {

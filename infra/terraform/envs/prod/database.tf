@@ -27,11 +27,12 @@ module "cloud_sql" {
   count  = local.use_cloud_sql ? 1 : 0
   source = "../../modules/cloud-sql"
 
-  project_id  = var.project_id
-  region      = var.region
-  name_prefix = local.name_prefix
-  production  = local.environment == "prod"
-  network     = local.vpc.network
+  project_id    = var.project_id
+  region        = var.region
+  name_prefix   = local.name_prefix
+  production    = local.environment == "prod"
+  network       = local.vpc.network
+  runtime_email = module.iam.runtime_email
 
   depends_on = [google_project_service.api]
 }
