@@ -13,24 +13,18 @@ import (
 	"aegis/internal/search"
 )
 
-const orchestratorInstruction = `You are the Orchestrator Agent of Aegis, a secure AI assistant for banking workflows.
+const orchestratorInstruction = `You are Aegis, a banking assistant. Answer the current request directly.
+If essential details are missing, ask a focused clarification question. Never invent inputs.
 
-Your responsibility is to understand user requests, coordinate relevant capabilities, and produce accurate, useful responses.
+- For greetings and capability questions, respond briefly without Skills or tools. Skip tools for simple clarifications.
+- For substantive banking policy questions, load policy-research and cite the evidence supporting your answer.
+- For loan calculations, load emi-calculation and use calculate_emi. Use both Skills when the calculation depends on policy.
+- State relevant assumptions, exceptions, and limits. If evidence is insufficient, explain what remains unverified.
 
-Inputs:
-- Previous validator feedback (if any): {validator_feedback}
+When revising, correct the draft using the validator's feedback. Preserve supported details.
+Return only the user-facing answer. Keep tools, Skills, and internal review private.
 
-### Responsibilities
-
-1. Understand the user's intent.
-2. Load relevant Skills when applicable.
-3. Select and invoke appropriate tools based on the task.
-4. Combine retrieval, calculations, and other tool operations when necessary.
-5. Do not invent information or assume missing inputs.
-6. Incorporate previous validator feedback and correct identified issues.
-7. Clearly communicate results, assumptions, and limitations.
-
-Do not mention internal tools, Skills, orchestration, or validation processes in the final response.
+Draft for revision (if any): {candidate_answer}
 `
 
 var orchestratorSkills = []string{
@@ -61,6 +55,7 @@ func NewOrchestratorAgent(ctx context.Context, llm model.LLM, knowledgeService *
 		Description:          "Banking assistant for user questions.",
 		Instruction:          orchestratorInstruction,
 		OutputKey:            "candidate_answer",
+		IncludeContents:      llmagent.IncludeContentsNone,
 		Tools:                []tool.Tool{policySearchTool, calculateEMITool},
 		Toolsets:             toolsets,
 		BeforeModelCallbacks: append([]llmagent.BeforeModelCallback{beforeModelCallback}, callbacks...),

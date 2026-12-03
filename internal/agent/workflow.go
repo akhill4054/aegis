@@ -62,8 +62,6 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 
 		// Reset turn-scoped keys so prior-turn validation state cannot leak.
 		for _, key := range []string{
-			"validator_feedback",
-			"candidate_to_validate",
 			"candidate_answer",
 			"validation_result",
 		} {
@@ -106,10 +104,6 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		candidate := stateString(state, "candidate_answer")
 
 		// First validation.
-		if err := state.Set("candidate_to_validate", candidate); err != nil {
-			yield(nil, fmt.Errorf("set candidate_to_validate: %w", err))
-			return
-		}
 		if !yield(w.statusEvent(ctx, "validating"), nil) {
 			return
 		}
@@ -142,10 +136,6 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		// Exactly one correction attempt.
 		retryCount = 1
 		slog.Info("Validation rejected initial answer; retrying", "interaction_id", interactionID, "retry_count", retryCount)
-		if err := state.Set("validator_feedback", verdict); err != nil {
-			yield(nil, fmt.Errorf("set validator_feedback: %w", err))
-			return
-		}
 		if !yield(w.statusEvent(ctx, "revising"), nil) {
 			return
 		}
@@ -166,10 +156,6 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		slog.Debug("Answer generated", "interaction_id", interactionID, "retry_count", retryCount)
 
 		candidate = stateString(state, "candidate_answer")
-		if err := state.Set("candidate_to_validate", candidate); err != nil {
-			yield(nil, fmt.Errorf("set candidate_to_validate: %w", err))
-			return
-		}
 
 		// Final validation.
 		if !yield(w.statusEvent(ctx, "validating"), nil) {
