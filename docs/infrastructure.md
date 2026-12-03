@@ -66,8 +66,8 @@ token audience for each environment. Vertex AI and DLP keep the stack project.
 2. Start with [.env.example](../.env.example) in an ignored local .env. The
    example below selects local inference and mock DLP. Supply DATABASE_URL
    privately before startup. Set GOOGLE_CLOUD_PROJECT and override
-   FIREBASE_PROJECT_ID if needed. The loader still requires a location and Gemini
-   model name even when local chat is selected.
+   FIREBASE_PROJECT_ID if needed. Only Vertex AI chat requires
+   GOOGLE_CLOUD_LOCATION and GEMINI_MODEL in the application.
 3. Start with `go run ./cmd/server` or `make run` with air installed.
    Startup pings PostgreSQL and can migrate ADK tables. Use only a local
    development database. See [server container](#server-container) for Docker.
@@ -93,9 +93,26 @@ POLICY_MAX_DISTANCE=0.50
 
 Mock DLP is for synthetic development data only. Production rejects it.
 Cloud mode additionally needs DLP_KEY_NAME and DLP_WRAPPED_KEY. The latter
-is a sensitive base64 value supplied outside source control. To use Vertex
-chat locally, set USE_LOCAL_MODEL=false and configure Vertex access. Ollama
-is still required for retrieval. Model calls can incur charges.
+is a sensitive base64 value supplied outside source control. Model calls
+can incur charges.
+
+### Application provider settings
+
+| Variable | Behavior |
+| --- | --- |
+| `LLM_PROVIDER` | Explicit `vertex_ai` or `ollama` takes precedence. When blank, `USE_LOCAL_MODEL=true` selects Ollama and the default is Vertex AI. |
+| `OLLAMA_CHAT_BASE_URL` | Optional Ollama chat endpoint. Defaults to `OLLAMA_BASE_URL`. Ollama chat still requires `LOCAL_MODEL_THINK`. |
+| `OLLAMA_EMBEDDING_BASE_URL` | Optional embedding endpoint. Defaults independently to `OLLAMA_BASE_URL`. |
+| `EMBEDDING_PROVIDER` | Defaults to `ollama`. Selecting `vertex_ai` fails during configuration until support is enabled. |
+| `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` | Supply the existing corpus model. Dimensions default to 768. |
+| `EMBEDDING_LOCATION` | Defaults to `GOOGLE_CLOUD_LOCATION`. Ollama ignores this setting. |
+
+Supply HTTP(S) base URLs without credentials, query strings or fragments.
+The shared URL can be omitted when each active Ollama client has its own
+override. Ingestion and evaluation load embedding settings without requiring
+chat settings. Cloud DLP still needs its project and key configuration during
+ingestion. Changing endpoints does not migrate stored vectors. Verify that
+the target serves the same model and preprocessing profile.
 
 The application exposes GET /health without Firebase authentication. POST
 /chat supports buffered JSON and SSE with `stream=true`. PUT
@@ -548,10 +565,10 @@ this baseline. The service URI output does not grant access.
 The service pins Ollama nomic-embed-text at 768 dimensions to match the
 repository example. Verify the actual corpus model, version and preprocessing
 before enabling. Terraform cannot inspect stored embeddings. Vertex AI
-embeddings are blocked at service creation. The current loader requires a
-Gemini model name even for custom chat. Custom chat requires local_model and
+embeddings are blocked at service creation. The Terraform module still requires
+a Gemini model name even for custom chat. Custom chat requires local_model and
 uses `ollama_base_url` (`OLLAMA_BASE_URL`) unless `ollama_chat_base_url`
-(`OLLAMA_CHAT_BASE_URL`) is set. Embeddings always use the base origin. Use a reachable, trusted
+(`OLLAMA_CHAT_BASE_URL`) is set. Cloud Run currently supplies the shared origin for embeddings. Use a reachable, trusted
 network-restricted endpoint with a valid certificate. No endpoint credentials
 are supported here. Do not expose an unauthenticated public Ollama server.
 
