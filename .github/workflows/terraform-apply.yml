@@ -7,6 +7,7 @@ on:
         description: Target environment
         type: choice
         options: [dev, prod]
+        default: dev
         required: true
       plan_run:
         description: Successful Terraform plan run ID
@@ -86,13 +87,22 @@ jobs:
           path="gs://$BUCKET/$PREFIX/plans/$PROJECT/$CONFIG_HASH/$PLAN_RUN/$DIGEST"
           gcloud storage cp "$path/plan.tfplan" "$plan"
           printf '%s  %s\n' "$DIGEST" "$plan" | sha256sum --check
+          gcloud storage cp "$path/review.txt" "$RUNNER_TEMP/review.txt"
+          terraform show -no-color "$plan" > "$RUNNER_TEMP/rendered.txt"
+          cmp -s "$RUNNER_TEMP/review.txt" "$RUNNER_TEMP/rendered.txt" || {
+            echo "::error::Private review does not match the verified plan."
+            exit 1
+          }
           terraform show -json "$plan" |
-            jq -c '[.resource_changes[]? | select(.mode == "managed" and .change.actions != ["no-op"]) | {address, actions: .change.actions}]' |
             jq -e -f "$GITHUB_WORKSPACE/.github/actions/terraform/allowed.jq" > /dev/null
       - name: Apply the reviewed plan under the backend lock
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          umask 077
           cd "infra/terraform/envs/$STACK"
           bash "$GITHUB_WORKSPACE/.github/scripts/check-service-generation.sh"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           terraform apply -no-color -input=false -lock-timeout=2m "$RUNNER_TEMP/plan.tfplan" > "$RUNNER_TEMP/apply.log"
           echo "Applied $STACK plan $PLAN_RUN at $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"

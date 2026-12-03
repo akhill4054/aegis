@@ -44,6 +44,8 @@ runs:
         workload_identity_provider: ${{ inputs.provider }}
         service_account: ${{ inputs.account }}
     - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      with:
+        version: "595.0.0"
     - name: Initialize remote state and validate
       shell: bash
       run: |
