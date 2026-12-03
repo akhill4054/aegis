@@ -1,5 +1,5 @@
 name: Production release
-run-name: Prod ${{ inputs.mode }} · ${{ inputs.dev_run || inputs.revision }} · ${{ inputs.digest }}
+run-name: Prod ${{ inputs.mode }} · ${{ inputs.dev_run || inputs.revision }} · ${{ inputs.digest }} · ${{ inputs.expected_serving_revision }}
 
 on:
   workflow_dispatch:
@@ -19,6 +19,10 @@ on:
         type: string
       revision:
         description: Existing production revision name (rollback only)
+        type: string
+
+      expected_serving_revision:
+        description: Serving revision reviewed before deploying over a rollback or staged template
         type: string
 
 permissions:
@@ -43,6 +47,7 @@ jobs:
       MODE: ${{ inputs.mode }}
       DIGEST: ${{ inputs.digest }}
       DEV_RUN: ${{ inputs.dev_run }}
+      EXPECTED_SERVING: ${{ inputs.expected_serving_revision }}
       REVISION: ${{ inputs.revision }}
       PROJECT: ${{ vars.GCP_PROJECT_ID }}
       REGION: ${{ vars.GCP_REGION }}
@@ -64,8 +69,14 @@ jobs:
             jq -e --arg actor "$GITHUB_ACTOR" '
               any(.[]; .state == "approved" and .user.type == "User" and .user.login != $actor
                 and any(.environments[]; .name == "prod"))
-            ' > /dev/null
+            ' > /dev/null || {
+              echo "::error::Cannot verify independent approval. Check required reviewers, approval history access and self-review protection."
+              exit 1
+            }
           echo "IMAGE=$REGION-docker.pkg.dev/$PROJECT/aegis-prod-images/server" >> "$GITHUB_ENV"
+          if [[ -n "$EXPECTED_SERVING" ]]; then
+            [[ "$MODE" == deploy && "$EXPECTED_SERVING" =~ ^aegis-prod-server-[a-z0-9-]+$ ]]
+          fi
           case "$MODE" in
             rollback)
               [[ -z "$DEV_RUN" && "$REVISION" =~ ^aegis-prod-server-[a-z0-9-]+$ ]]
@@ -121,7 +132,7 @@ jobs:
           copied=$(gcloud artifacts docker images describe "$IMAGE:$tag" \
             --project="$PROJECT" --format='value(image_summary.digest)')
           [[ "$copied" == "$DIGEST" ]]
-          printf 'Dev run %s promoted to `%s@%s`\n' "$DEV_RUN" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf "Dev run %s promoted to \`%s@%s\`\n" "$DEV_RUN" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify revision and switch production traffic
         if: inputs.mode != 'publish-only'
