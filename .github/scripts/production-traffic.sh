@@ -5,6 +5,10 @@ flags=(--project="$PROJECT" --region="$REGION" --quiet)
 runtime="aegis-prod-runtime@$PROJECT.iam.gserviceaccount.com"
 target="$IMAGE@$DIGEST"
 
+check_main() {
+  [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+}
+
 describe_service() {
   gcloud run services describe "$SERVICE" "${flags[@]}" --format=json
 }
@@ -26,6 +30,7 @@ case "$MODE" in
         exit 1
       fi
     fi
+    check_main
     gcloud run services update "$SERVICE" "${flags[@]}" --no-traffic \
       --container=server --image="$target"
     revision=$(describe_service | jq -er '
@@ -53,6 +58,7 @@ describe_service | jq -e --arg previous "$previous" --arg uid "$(jq -er '.metada
   any(.status.traffic[]; .revisionName == $previous and .percent == 100)
 ' > /dev/null
 
+check_main
 gcloud run services update-traffic "$SERVICE" "${flags[@]}" --to-revisions="$revision=100"
 describe_service | jq -e --arg revision "$revision" '
   any(.status.conditions[]; .type == "Ready" and .status == "True") and

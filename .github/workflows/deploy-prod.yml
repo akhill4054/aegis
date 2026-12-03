@@ -98,14 +98,16 @@ jobs:
             jq -er --arg repo "$GITHUB_REPOSITORY" '
               select(.path == ".github/workflows/deploy-dev.yml" and
                 .event == "workflow_dispatch" and .conclusion == "success" and
-                .head_repository.full_name == $repo and .head_branch == "main" and
-                .display_title == ("Dev deploy at " + .head_sha)) |
+                .head_repository.full_name == $repo and .head_branch == "main") |
               "\(.head_sha)-\(.id)-\(.run_attempt)"')
           [[ "$tag" =~ ^[0-9a-f]{40}-[0-9]+-[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DEV_RUN/jobs?filter=latest" |
-            jq -e 'any(.jobs[]; .conclusion == "success" and
-              any(.steps[]; .name == "Update only the server container and verify the ready revision"
-                and .conclusion == "success"))' > /dev/null
+          gh run download "$DEV_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "dev-release-${tag##*-}" --dir "$RUNNER_TEMP/dev-release"
+          source_image="$DEV_REGION-docker.pkg.dev/$DEV_PROJECT/aegis-dev-images/server"
+          jq -es --arg tag "$tag" --arg image "$source_image@$DIGEST" '
+            length == 1 and (.[0] | .tag == $tag and .image == $image and
+              (.revision | test("^aegis-dev-server-[a-z0-9-]+$")))
+          ' "$RUNNER_TEMP/dev-release/release.json" > /dev/null
           echo "DEV_TAG=$tag" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -117,9 +119,13 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        with:
+          version: "595.0.0"
 
       - name: Promote the approved image without rebuilding
         if: inputs.mode != 'rollback'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           source_image="$DEV_REGION-docker.pkg.dev/$DEV_PROJECT/aegis-dev-images/server"
           actual=$(gcloud artifacts docker images describe "$source_image:$DEV_TAG" \
@@ -127,6 +133,7 @@ jobs:
           [[ "$actual" == "$DIGEST" ]]
           gcloud auth configure-docker "$DEV_REGION-docker.pkg.dev,$REGION-docker.pkg.dev" --quiet
           tag="release-$GITHUB_RUN_ID"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           docker buildx imagetools create --prefer-index=false \
             --tag "$IMAGE:$tag" "$source_image@$DIGEST"
           copied=$(gcloud artifacts docker images describe "$IMAGE:$tag" \
@@ -136,4 +143,6 @@ jobs:
 
       - name: Verify revision and switch production traffic
         if: inputs.mode != 'publish-only'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/production-traffic.sh

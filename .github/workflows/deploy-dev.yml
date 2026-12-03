@@ -80,6 +80,8 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        with:
+          version: "595.0.0"
 
       - name: Check existing service and traffic before deployment
         if: inputs.mode == 'deploy'
@@ -96,8 +98,11 @@ jobs:
 
       - name: Publish and resolve the immutable digest
         id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gcloud auth configure-docker "$REGISTRY" --quiet
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           docker push "$IMAGE:$TAG"
           digest=$(gcloud artifacts docker images describe "$IMAGE:$TAG" \
             --project="$PROJECT" --format='value(image_summary.digest)')
@@ -112,9 +117,11 @@ jobs:
       - name: Update only the server container and verify the ready revision
         if: inputs.mode == 'deploy'
         env:
+          GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           target="$IMAGE@$DIGEST"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           gcloud run services update "$SERVICE" --project="$PROJECT" --region="$REGION" \
             --quiet --container=server --image="$target"
           revision=$(gcloud run services describe "$SERVICE" --project="$PROJECT" --region="$REGION" --format=json |
@@ -126,3 +133,13 @@ jobs:
               select(any(.status.traffic[]; .revisionName == $rev and .percent == 100)) |
               $rev')
           echo "Ready revision: $revision (100% of dev traffic)" >> "$GITHUB_STEP_SUMMARY"
+          jq -n --arg tag "$TAG" --arg image "$target" --arg revision "$revision" \
+            '{tag: $tag, image: $image, revision: $revision}' > "$RUNNER_TEMP/release.json"
+
+      - name: Record verified deployment for promotion
+        if: inputs.mode == 'deploy'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dev-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release.json
+          if-no-files-found: error
