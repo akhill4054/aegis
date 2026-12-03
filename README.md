@@ -79,3 +79,7 @@ See the [CI/CD runbook](docs/ci-cd.md) for GitHub setup, releases and rollback, 
 | `make eval-answers-report RUN_DIR=<path>` | Rescore saved answers and regenerate the offline report. |
 
 Without `air`, you can also start the server directly with `go run ./cmd/server`.
+
+## License
+
+This project is licensed under the Apache License 2.0. See [LICENSE](./LICENSE) for details.
