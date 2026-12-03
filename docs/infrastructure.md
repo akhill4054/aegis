@@ -586,8 +586,12 @@ state. No billing credentials belong in these inputs.
 
 The calendar-month budget tracks spending before credits. The default actual
 alerts are 25%, 50%, 80% and 100%. Custom fractions must include 1. A separate
-forecast alert triggers at 100%. Email goes to the default billing account
-recipients and project owners. Verify recipient coverage before deployment.
+forecast alert triggers at 100%. Without a destination, Terraform omits
+`all_updates_rule` and uses default billing notifications. To include project
+owners, set `budget.monitoring_notification_channels` to existing email channel
+resource names, set `budget.pubsub_topic` to an existing topic, or provide both.
+The rule keeps default billing recipients enabled. Verify recipient coverage
+and destination permissions before deployment.
 [Budget notifications](https://docs.cloud.google.com/billing/docs/how-to/budgets)
 can lag usage and do not stop requests or impose a spending cap.
 

@@ -43,6 +43,9 @@ run_subnet_cidr = "10.40.0.0/24"
 #   billing_account_id = "YOUR_BILLING_ACCOUNT_ID"
 #   monthly_units      = 100
 #   actual_thresholds  = [0.25, 0.5, 0.8, 1]
+#   # Optional existing destinations. Omit both for default billing notifications.
+#   # monitoring_notification_channels = ["projects/example-project/notificationChannels/123456789"]
+#   # pubsub_topic                     = "projects/example-project/topics/budget-alerts"
 # }
 
 # Enable only after the production deploy account exists and approvals are configured.
