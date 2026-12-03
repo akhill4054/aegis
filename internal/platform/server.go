@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -16,6 +17,7 @@ func Run(ctx context.Context, address string, handler http.Handler) error {
 	}
 	serverErrors := make(chan error, 1)
 
+	slog.Info("Starting HTTP server", "address", address)
 	go func() {
 		serverErrors <- server.ListenAndServe()
 	}()
@@ -23,10 +25,12 @@ func Run(ctx context.Context, address string, handler http.Handler) error {
 	select {
 	case err := <-serverErrors:
 		if errors.Is(err, http.ErrServerClosed) {
+			slog.Info("HTTP server closed", "address", address)
 			return nil
 		}
 		return fmt.Errorf("listen and serve: %w", err)
 	case <-ctx.Done():
+		slog.Info("Shutdown signal received; stopping HTTP server", "address", address)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -36,6 +40,7 @@ func Run(ctx context.Context, address string, handler http.Handler) error {
 		if err := <-serverErrors; err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("server stopped during shutdown: %w", err)
 		}
+		slog.Info("HTTP server stopped gracefully", "address", address)
 		return nil
 	}
 }

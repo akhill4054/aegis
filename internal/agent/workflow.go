@@ -49,9 +49,11 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 	return func(yield func(*session.Event, error) bool) {
 		interactionID, err := extractInteractionID(ctx, w.appEnv)
 		if err != nil {
+			slog.Error("Workflow failed to extract interaction_id", "error", err)
 			yield(nil, err)
 			return
 		}
+		slog.Info("Workflow started", "interaction_id", interactionID)
 
 		stageLatenciesMS := make(map[string]int64)
 		state := ctx.Session().State()
@@ -64,6 +66,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 			"validation_result",
 		} {
 			if err := state.Set(key, ""); err != nil {
+				slog.Error("Workflow failed to reset state key", "interaction_id", interactionID, "key", key, "error", err)
 				yield(nil, fmt.Errorf("reset state key %q: %w", key, err))
 				return
 			}
@@ -79,6 +82,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		searchingEmitted := false
 		for event, err := range w.orchestrator.Run(ctx) {
 			if err != nil {
+				slog.Error("Orchestrator run failed", "interaction_id", interactionID, "retry_count", retryCount, "error", err)
 				yield(nil, err)
 				return
 			}
@@ -110,6 +114,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		stageStarted = time.Now()
 		for event, err := range w.validator.Run(ctx) {
 			if err != nil {
+				slog.Error("Validator run failed", "interaction_id", interactionID, "retry_count", retryCount, "error", err)
 				yield(nil, err)
 				return
 			}
@@ -122,13 +127,19 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 
 		verdict := stateString(state, "validation_result")
 		if isApproved(verdict) {
-			slog.Debug("Answer APPROVED", "interaction_id", interactionID, "retry_count", retryCount)
+			slog.Info("Workflow completed",
+				"interaction_id", interactionID,
+				"decision", "APPROVED",
+				"retry_count", retryCount,
+				"stage_latencies_ms", stageLatenciesMS,
+			)
 			yield(w.finalEvent(ctx, candidate, interactionID, "APPROVED", retryCount, stageLatenciesMS), nil)
 			return
 		}
 
 		// Exactly one correction attempt.
 		retryCount = 1
+		slog.Info("Validation rejected initial answer; retrying", "interaction_id", interactionID, "retry_count", retryCount)
 		if err := state.Set("validator_feedback", verdict); err != nil {
 			yield(nil, fmt.Errorf("set validator_feedback: %w", err))
 			return
@@ -139,6 +150,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		stageStarted = time.Now()
 		for event, err := range w.orchestrator.Run(ctx) {
 			if err != nil {
+				slog.Error("Orchestrator revision run failed", "interaction_id", interactionID, "retry_count", retryCount, "error", err)
 				yield(nil, err)
 				return
 			}
@@ -164,6 +176,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		stageStarted = time.Now()
 		for event, err := range w.validator.Run(ctx) {
 			if err != nil {
+				slog.Error("Final validator run failed", "interaction_id", interactionID, "retry_count", retryCount, "error", err)
 				yield(nil, err)
 				return
 			}
@@ -180,9 +193,19 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 		if isApproved(verdict) {
 			decision = "APPROVED"
 			finalResponse = candidate
-			slog.Debug("Answer APPROVED", "interaction_id", interactionID, "retry_count", retryCount)
+			slog.Info("Workflow completed",
+				"interaction_id", interactionID,
+				"decision", decision,
+				"retry_count", retryCount,
+				"stage_latencies_ms", stageLatenciesMS,
+			)
 		} else {
-			slog.Debug("Answer REJECTED", "interaction_id", interactionID, "retry_count", retryCount)
+			slog.Warn("Workflow completed with rejected answer",
+				"interaction_id", interactionID,
+				"decision", decision,
+				"retry_count", retryCount,
+				"stage_latencies_ms", stageLatenciesMS,
+			)
 		}
 
 		yield(w.finalEvent(ctx, finalResponse, interactionID, decision, retryCount, stageLatenciesMS), nil)

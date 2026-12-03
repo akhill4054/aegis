@@ -13,6 +13,14 @@ import (
 	"aegis/internal/search/models"
 )
 
+const (
+	defaultRRFK              = 60.0
+	defaultSemanticWeight    = 0.5
+	defaultKeywordWeight     = 0.5
+	minCandidateLimit        = 20
+	candidateLimitMultiplier = 4
+)
+
 // KnowledgeRepository manages PostgreSQL/pgvector persistence for documents and policy chunks.
 type KnowledgeRepository struct {
 	pool *pgxpool.Pool
@@ -142,32 +150,77 @@ func (r *KnowledgeRepository) ReplaceDocumentPolicies(
 	return documentID, nil
 }
 
-// SearchPolicyChunks finds policy chunks within maxDistance of queryEmbedding
-// and returns each matched chunk along with its related document record.
+// SearchPolicyChunks performs hybrid retrieval over policy chunks by combining
+// dense pgvector cosine similarity with PostgreSQL full-text search (FTS),
+// then fusing both ranked candidate sets with Reciprocal Rank Fusion (RRF).
+//
+// Each retrieval branch fetches up to max(minCandidateLimit, opts.TopK*candidateLimitMultiplier)
+// candidates with any document filters (opts.DocumentCode, opts.DocumentID) applied
+// inside both branches. Cosine distance filtering (maxDistance) applies only to the
+// semantic branch so exact keyword matches are still eligible for fusion.
+//
+// The returned slice contains at most opts.TopK results ordered by RRFScore DESC,
+// with ties broken by cosine Distance ASC and chunk_index ASC. Each result includes
+// its true cosine distance even when matched solely by the keyword branch.
 func (r *KnowledgeRepository) SearchPolicyChunks(
 	ctx context.Context,
+	query string,
 	queryEmbedding []float64,
 	maxDistance float64,
 	opts models.SearchOptions,
 ) ([]models.PolicySearchResult, error) {
 	vectorLiteral := formatVector(queryEmbedding)
+	candidateLimit := max(minCandidateLimit, opts.TopK*candidateLimitMultiplier)
 
-	conditions := []string{"c.embedding <=> $1::vector <= $2"}
-	args := []any{vectorLiteral, maxDistance}
+	args := []any{
+		vectorLiteral,            // $1
+		strings.TrimSpace(query), // $2
+		maxDistance,              // $3
+		candidateLimit,           // $4
+		opts.TopK,                // $5
+		defaultRRFK,              // $6
+		defaultSemanticWeight,    // $7
+		defaultKeywordWeight,     // $8
+	}
 
+	sharedFilters := make([]string, 0, 2)
 	if docCode := strings.TrimSpace(opts.DocumentCode); docCode != "" {
 		args = append(args, docCode)
-		conditions = append(conditions, fmt.Sprintf("d.document_code = $%d", len(args)))
+		sharedFilters = append(sharedFilters, fmt.Sprintf("d.document_code = $%d", len(args)))
 	}
 	if opts.DocumentID != nil {
 		args = append(args, *opts.DocumentID)
-		conditions = append(conditions, fmt.Sprintf("d.id = $%d", len(args)))
+		sharedFilters = append(sharedFilters, fmt.Sprintf("d.id = $%d", len(args)))
 	}
 
-	args = append(args, opts.TopK)
-	limitPlaceholder := fmt.Sprintf("$%d", len(args))
+	semanticConds := append([]string{"c.embedding <=> $1::vector <= $3"}, sharedFilters...)
+	keywordConds := append([]string{"c.fts @@ websearch_to_tsquery('english', $2)"}, sharedFilters...)
 
 	sqlQuery := fmt.Sprintf(`
+		-- 1. Dense vector branch: rank top candidates by cosine distance within maxDistance ($3).
+		WITH semantic AS (
+			SELECT
+				c.id,
+				ROW_NUMBER() OVER (ORDER BY c.embedding <=> $1::vector ASC, c.chunk_index ASC) AS rank_ix
+			FROM policy_chunks AS c
+			JOIN documents AS d ON d.id = c.document_id
+			WHERE %s
+			ORDER BY c.embedding <=> $1::vector ASC, c.chunk_index ASC
+			LIMIT $4
+		),
+		-- 2. Full-text branch: rank top candidates matching the english websearch query ($2) by cover density.
+		keyword AS (
+			SELECT
+				c.id,
+				ROW_NUMBER() OVER (ORDER BY ts_rank_cd(c.fts, websearch_to_tsquery('english', $2)) DESC, c.chunk_index ASC) AS rank_ix
+			FROM policy_chunks AS c
+			JOIN documents AS d ON d.id = c.document_id
+			WHERE %s
+			ORDER BY ts_rank_cd(c.fts, websearch_to_tsquery('english', $2)) DESC, c.chunk_index ASC
+			LIMIT $4
+		)
+		-- 3. RRF fusion & hydration: union both candidate sets, compute weighted 1/(k + rank) score,
+		--    join back to chunk/document rows to return full payload and true cosine distance.
 		SELECT
 			d.id,
 			d.document_code,
@@ -176,13 +229,16 @@ func (r *KnowledgeRepository) SearchPolicyChunks(
 			c.chunk_index,
 			c.content,
 			c.metadata,
-			c.embedding <=> $1::vector AS distance
-		FROM policy_chunks AS c
+			c.embedding <=> $1::vector AS distance,
+			COALESCE(1.0::float8 / ($6::float8 + s.rank_ix), 0.0) * $7::float8 +
+				COALESCE(1.0::float8 / ($6::float8 + k.rank_ix), 0.0) * $8::float8 AS rrf_score
+		FROM semantic AS s
+		FULL OUTER JOIN keyword AS k ON k.id = s.id
+		JOIN policy_chunks AS c ON c.id = COALESCE(s.id, k.id)
 		JOIN documents AS d ON d.id = c.document_id
-		WHERE %s
-		ORDER BY distance ASC, c.chunk_index ASC
-		LIMIT %s
-	`, strings.Join(conditions, " AND "), limitPlaceholder)
+		ORDER BY rrf_score DESC, distance ASC, c.chunk_index ASC
+		LIMIT $5
+	`, strings.Join(semanticConds, " AND "), strings.Join(keywordConds, " AND "))
 
 	rows, err := r.pool.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -206,6 +262,7 @@ func (r *KnowledgeRepository) SearchPolicyChunks(
 			&res.Content,
 			&rawChunkMeta,
 			&res.Distance,
+			&res.RRFScore,
 		); err != nil {
 			return nil, fmt.Errorf("scan policy search result: %w", err)
 		}

@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import logging
 import os
 import re
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -487,15 +488,26 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+log = logging.getLogger(__name__)
+
+
+def _configure_logging() -> None:
+    level_name = os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO"
+    level = getattr(logging, level_name, logging.INFO)
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+
+
 def main() -> int:
+    _configure_logging()
     args = parse_args()
     input_dir = args.input_dir.resolve()
     output_dir = args.output_dir.resolve()
 
     if not input_dir.exists() or not input_dir.is_dir():
-        print(
-            f"Error: input directory does not exist or is not a directory: {input_dir}"
-        )
+        log.error("Input directory does not exist or is not a directory: %s", input_dir)
         return 1
 
     pdf_files = sorted(
@@ -504,17 +516,19 @@ def main() -> int:
         if path.is_file() and path.suffix.lower() == ".pdf"
     )
 
-    print(f"Input dir: {input_dir}")
-    print(f"Output dir: {output_dir}")
+    log.info("Starting document preparation input_dir=%s output_dir=%s", input_dir, output_dir)
 
     if not pdf_files:
-        print(f"No PDF files found in {input_dir}")
+        log.warning("No PDF files found in %s", input_dir)
         return 0
 
     cpu_cores = os.cpu_count() or 1
     max_workers = min(len(pdf_files), cpu_cores)
-    print(
-        f"Found {len(pdf_files)} PDF file(s). Processing with {max_workers} worker process(es) (CPU cores: {cpu_cores})."
+    log.info(
+        "Discovered %d PDF file(s); processing with %d worker process(es) (cpu_cores=%d)",
+        len(pdf_files),
+        max_workers,
+        cpu_cores,
     )
 
     succeeded = 0
@@ -528,25 +542,22 @@ def main() -> int:
             path = future_to_path[future]
             try:
                 result = future.result()
-            except Exception as exc:
+            except Exception:
                 failed += 1
-                print(f"Failed processing {path.name}: {exc}")
+                log.exception("Failed processing %s", path.name)
                 continue
 
             succeeded += 1
-            print(f"Finished processing {path.name}")
-            print(
-                json.dumps(
-                    {
-                        "document_code": result["document_code"],
-                        "metadata": result["metadata"],
-                    },
-                    indent=2,
-                )
+            log.info(
+                "Finished processing %s document_code=%s chunks=%d output_jsonl=%s",
+                path.name,
+                result["document_code"],
+                len(result["chunks"]),
+                result["output_jsonl"],
             )
-            print(f"Wrote {len(result['chunks'])} chunks to {result['output_jsonl']}")
+            log.debug("Document metadata for %s: %s", path.name, json.dumps(result["metadata"]))
 
-    print(f"Document preparation complete: {succeeded} succeeded, {failed} failed.")
+    log.info("Document preparation complete: succeeded=%d failed=%d", succeeded, failed)
     return 1 if failed > 0 else 0
 
 

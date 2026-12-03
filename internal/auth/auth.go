@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -48,6 +49,7 @@ func RequireAuth(verifier TokenVerifier) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, ok := extractBearerToken(c.GetHeader("Authorization"))
 		if !ok {
+			slog.Warn("Auth rejected: missing or malformed bearer token", "path", c.Request.URL.Path, "client_ip", c.ClientIP())
 			c.Header("WWW-Authenticate", wwwAuthenticateHeader)
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"detail": "Authentication required",
@@ -57,6 +59,7 @@ func RequireAuth(verifier TokenVerifier) gin.HandlerFunc {
 
 		decoded, err := verifier.VerifyIDToken(c.Request.Context(), token)
 		if err != nil {
+			slog.Warn("Auth rejected: invalid or expired token", "path", c.Request.URL.Path, "client_ip", c.ClientIP(), "error", err)
 			c.Header("WWW-Authenticate", wwwAuthenticateHeader)
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"detail": "Invalid or expired authentication token",

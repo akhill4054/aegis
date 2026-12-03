@@ -103,8 +103,10 @@ func (s *ChatService) Chat(ctx context.Context, userID, requestedSessionID, rawM
 		UserRef:       strPtr(userID),
 		RawPrompt:     strPtr(rawMessage),
 	}); err != nil {
+		slog.Error("Failed to start audit interaction", "mode", "chat", "interaction_id", interactionID, "error", err)
 		return ChatResult{}, fmt.Errorf("start audit interaction: %w", err)
 	}
+	slog.Info("Chat interaction started", "mode", "chat", "interaction_id", interactionID, "has_session_id", requestedSessionID != "")
 
 	stageLatencies := make(map[string]int64)
 	var sessionID string
@@ -116,6 +118,15 @@ func (s *ChatService) Chat(ctx context.Context, userID, requestedSessionID, rawM
 
 	fail := func(code, errType, message string) {
 		latency := elapsedMS(startedAt)
+		slog.Warn("Chat interaction failed",
+			"mode", "chat",
+			"interaction_id", interactionID,
+			"session_id", sessionID,
+			"stage", currentStage,
+			"error_code", code,
+			"error_type", errType,
+			"latency_ms", latency,
+		)
 		var sid *string
 		if sessionID != "" {
 			sid = &sessionID
@@ -203,6 +214,7 @@ func (s *ChatService) Chat(ctx context.Context, userID, requestedSessionID, rawM
 	}
 
 	currentStage = "audit"
+	totalLatency := elapsedMS(startedAt)
 	if err := s.audit.CompleteInteraction(ctx, audit.CompleteParams{
 		InteractionID:     interactionID,
 		SessionID:         &sessionID,
@@ -211,12 +223,22 @@ func (s *ChatService) Chat(ctx context.Context, userID, requestedSessionID, rawM
 		RawResponse:       &response,
 		ValidatorDecision: *validatorDecision,
 		RetryCount:        retryCount,
-		LatencyMS:         elapsedMS(startedAt),
+		LatencyMS:         totalLatency,
 		StageLatenciesMS:  stageLatencies,
 	}); err != nil {
 		fail("audit_error", errorTypeName(err), "Unable to record audit result")
 		return ChatResult{}, fmt.Errorf("complete audit interaction: %w", err)
 	}
+
+	slog.Info("Chat interaction completed",
+		"mode", "chat",
+		"interaction_id", interactionID,
+		"session_id", sessionID,
+		"validator_decision", *validatorDecision,
+		"retry_count", retryCount,
+		"latency_ms", totalLatency,
+		"stage_latencies_ms", stageLatencies,
+	)
 
 	return ChatResult{
 		SessionID:     sessionID,
@@ -242,8 +264,10 @@ func (s *ChatService) StreamChat(
 		UserRef:       strPtr(userID),
 		RawPrompt:     strPtr(rawMessage),
 	}); err != nil {
+		slog.Error("Failed to start audit interaction", "mode", "stream", "interaction_id", interactionID, "error", err)
 		return fmt.Errorf("start audit interaction: %w", err)
 	}
+	slog.Info("Chat interaction started", "mode", "stream", "interaction_id", interactionID, "has_session_id", requestedSessionID != "")
 
 	stageStarted := time.Now()
 	sessionID, err := s.resolveSession(ctx, userID, requestedSessionID)
@@ -255,6 +279,14 @@ func (s *ChatService) StreamChat(
 			code = "session_not_found"
 			msg = "Session not found"
 		}
+		slog.Warn("Chat interaction failed",
+			"mode", "stream",
+			"interaction_id", interactionID,
+			"stage", "session_resolution",
+			"error_code", code,
+			"error_type", errorTypeName(err),
+			"latency_ms", latency,
+		)
 		s.safeFailInteraction(ctx, audit.FailParams{
 			InteractionID: interactionID,
 			LatencyMS:     &latency,
@@ -282,6 +314,15 @@ func (s *ChatService) StreamChat(
 		}
 		auditFinalized = true
 		latency := elapsedMS(startedAt)
+		slog.Warn("Chat interaction failed",
+			"mode", "stream",
+			"interaction_id", interactionID,
+			"session_id", sessionID,
+			"stage", currentStage,
+			"error_code", code,
+			"error_type", errType,
+			"latency_ms", latency,
+		)
 		s.safeFailInteraction(ctx, audit.FailParams{
 			InteractionID:     interactionID,
 			SessionID:         &sessionID,
@@ -328,6 +369,7 @@ func (s *ChatService) StreamChat(
 	sanitized, err := s.pii.Tokenize(ctx, rawMessage, interactionID)
 	stageLatencies["tokenizing"] = elapsedMS(stageStarted)
 	if err != nil {
+		slog.Error("[Chat API] PII tokenization failed", "mode", "stream", "session_id", sessionID, "interaction_id", interactionID, "error", err)
 		failOnce("protection_unavailable", errorTypeName(err), "Protection service unavailable")
 		_ = emit(ChatStreamEvent{
 			Type:          "error",
@@ -404,6 +446,7 @@ func (s *ChatService) StreamChat(
 	response, err := s.pii.Detokenize(ctx, rawTokenized, interactionID)
 	stageLatencies["detokenizing"] = elapsedMS(stageStarted)
 	if err != nil {
+		slog.Error("[Chat API] PII detokenization failed", "mode", "stream", "session_id", sessionID, "interaction_id", interactionID, "error", err)
 		failOnce("response_protection_unavailable", errorTypeName(err), "Response protection service unavailable")
 		_ = emit(ChatStreamEvent{
 			Type:          "error",
@@ -428,6 +471,7 @@ func (s *ChatService) StreamChat(
 	}
 
 	currentStage = "audit"
+	totalLatency := elapsedMS(startedAt)
 	if err := s.audit.CompleteInteraction(ctx, audit.CompleteParams{
 		InteractionID:     interactionID,
 		SessionID:         &sessionID,
@@ -436,13 +480,23 @@ func (s *ChatService) StreamChat(
 		RawResponse:       &response,
 		ValidatorDecision: *validatorDecision,
 		RetryCount:        retryCount,
-		LatencyMS:         elapsedMS(startedAt),
+		LatencyMS:         totalLatency,
 		StageLatenciesMS:  stageLatencies,
 	}); err != nil {
 		failOnce("audit_error", errorTypeName(err), "Unable to process request")
 		return fmt.Errorf("complete audit interaction: %w", err)
 	}
 	auditFinalized = true
+
+	slog.Info("Chat interaction completed",
+		"mode", "stream",
+		"interaction_id", interactionID,
+		"session_id", sessionID,
+		"validator_decision", *validatorDecision,
+		"retry_count", retryCount,
+		"latency_ms", totalLatency,
+		"stage_latencies_ms", stageLatencies,
+	)
 
 	return emit(ChatStreamEvent{
 		Type:          "complete",

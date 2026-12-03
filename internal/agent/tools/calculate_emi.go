@@ -60,7 +60,7 @@ func NewCalculateEMITool() (tool.Tool, error) {
 				decimals = *args.RoundingDecimals
 			}
 
-			slog.Info(
+			slog.Debug(
 				"Tool call",
 				"tool", CalculateEMIToolName,
 				"principal", args.Principal,

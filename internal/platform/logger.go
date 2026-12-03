@@ -27,6 +27,18 @@ func SetupLogging(levelStr string, jsonLogs bool) *slog.Logger {
 	return logger
 }
 
+// UseJSONLogs reports whether structured JSON logs should be emitted for appEnv.
+// Local and development environments use human-readable text output; all other
+// environments (staging, prod, production, etc.) emit JSON logs.
+func UseJSONLogs(appEnv string) bool {
+	switch strings.ToLower(strings.TrimSpace(appEnv)) {
+	case "", "local", "dev", "development":
+		return false
+	default:
+		return true
+	}
+}
+
 func parseLogLevel(levelStr string) slog.Level {
 	switch strings.ToUpper(strings.TrimSpace(levelStr)) {
 	case "DEBUG":
