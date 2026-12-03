@@ -85,3 +85,11 @@ eval:
 		$(if $(SEARCH_OUTPUT),--search-output "$(SEARCH_OUTPUT)") \
 		$(if $(OUTPUT),--output "$(OUTPUT)") \
 		$(ARGS)
+
+.PHONY: eval-answers eval-answers-report
+# Paid execution requires RUN=1 on this make invocation and a question selection.
+eval-answers:
+	PYTHON_BIN="$(PYTHON_BIN)" ./scripts/evaluation/evaluate_answers.sh $(if $(and $(filter command,$(origin RUN)),$(filter 1,$(RUN))),--run)
+
+eval-answers-report:
+	PYTHON_BIN="$(PYTHON_BIN)" ./scripts/evaluation/evaluate_answers.sh --report-only

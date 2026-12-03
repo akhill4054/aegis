@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Final answer evaluation</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#182f44;font:14px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1260px;margin:auto;padding:36px 4%}h1,h2,p{margin:0 0 8px}h1{letter-spacing:-1px;font-size:30px}h2{font-size:17px}
+small,.note{color:#526779;font-size:13px}header{border-left:4px solid #087d70;padding-left:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px}
+#cards{grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
+section,article{border:1px solid #dbe4eb;border-radius:12px;background:white;padding:18px;margin-top:16px;overflow:auto}
+strong{display:block;font-size:28px;letter-spacing:-.7px}table{border-collapse:collapse;width:100%;white-space:nowrap}
+td,th{text-align:right;padding:7px 5px;border-bottom:1px solid #edf1f5}
+td:first-child,th:first-child{text-align:left}th{color:#526779;font-weight:500}
+.bar{display:grid;grid-template-columns:minmax(130px,1.5fr) 1fr 60px;gap:10px;align-items:center;margin:10px 0}
+meter{width:100%;height:16px}meter::-webkit-meter-optimum-value{background:#087d70}
+.controls,summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+input,select{font:inherit;color:inherit;border:1px solid #bdcbd5;border-radius:7px;padding:9px;background:white}
+input{flex:1;min-width:160px}details{border-top:1px solid #dce6ed;padding:14px 0;overflow-wrap:anywhere}
+summary{cursor:pointer}summary:before{content:"›";font-size:19px}details[open]>summary:before{transform:rotate(90deg)}
+summary span{flex:1;min-width:190px}summary b{font-size:12px}#list{margin-top:18px}
+.flag,.ok{font-weight:600;font-size:12px;border-radius:5px;padding:4px 7px;color:#943913;background:#fff1e3}
+.ok{color:#006353;background:#def5ee}.box{background:#f5f8fa;padding:14px;border-radius:8px;margin:12px 0;white-space:pre-wrap}
+</style>
+<main>
+<header><h1>Final answer evaluation</h1><div id="meta"></div><small id="settings"></small></header>
+<div class="grid" id="cards"></div>
+<div class="grid">
+<section><h2>Answer diagnostics</h2><div id="quality"></div><small>Term overlap and number matches are review signals. They cannot verify factual correctness or grounding.</small></section>
+<section><h2>Workflow decisions</h2><div id="workflow"></div><div id="flags"></div></section>
+</div>
+<div class="grid">
+<section><h2>Quality by category</h2><div id="groups"></div></section>
+<section><h2>Latency by stage</h2><div id="stages"></div><small>Validation includes revalidation when the workflow revises an answer.</small></section>
+</div>
+<section><h2>Usage across all attempts</h2><div id="usage"></div></section>
+<section>
+<h2>Question explorer</h2>
+<div class="controls">
+<input type="search" id="query" aria-label="Search questions" placeholder="Search ID, question or answer">
+<select id="category" aria-label="Category"><option value="">All categories</option></select>
+<select id="status" aria-label="Review status">
+<option value="">All outcomes</option><option>Approved with flags</option><option>Rejected</option>
+<option>Revised</option><option>Numeric mismatch</option><option>Missing document</option>
+<option>Low coverage</option><option>Execution error</option>
+</select><small id="count"></small>
+</div><div id="list"></div><div id="pending" class="note"></div>
+</section>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const el=id=>document.getElementById(id);
+const data=JSON.parse(el('data').textContent);
+const {overall:o,questions,by_category,config:c}=data;
+const esc=x=>String(x??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const pct=x=>x==null?'N/A':(100*x).toFixed(1)+'%';
+const sec=x=>x==null?'N/A':(x/1000).toFixed(2)+'s';
+const join=a=>esc(a?.join(', ')||'—');
+const table=(headers,rows)=>'<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+
+  '</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const bars=entries=>entries.map(([title,n])=>`<div class="bar"><span>${esc(title)}</span><meter aria-label="${title}" value="${n??0}" max="1"></meter><b>${pct(n)}</b></div>`).join('');
+el('meta').textContent=[c.dataset.split('/').pop(),c.model,c.created_at].join('  ·  ');
+el('settings').textContent=['Revision '+(c.git_revision||'unknown').slice(0,9),'Review threshold '+pct(c.threshold),data.pending.length+' pending',o.errors+' errors'].join('  ·  ');
+el('cards').innerHTML=[['Completed',o.completed+' / '+data.selected],['Approved',pct(o.approval_rate)],
+  ['Mean term coverage',pct(o.mean_coverage)],['Numeric match',pct(o.numeric_match_rate)],
+  ['Median latency',sec(o.latency.p50_ms)]].map(([label,value])=>`<article><small>${label}</small><strong>${value}</strong></article>`).join('');
+el('quality').innerHTML=bars([['Mean term coverage',o.mean_coverage],['Numeric match ('+o.numeric_questions+')',o.numeric_match_rate],
+  ['Citation markers',o.citation_rate],['Expected document',o.document_match_rate],['Reference text',o.reference_match_rate],
+  ['Negation flagged',o.negation_flag_rate]]);
+el('workflow').innerHTML=bars([['First-pass approval',o.first_pass_rate],['Revised',o.revision_rate],
+  ['Approved after revision',o.approval_after_revision],['Rejected / fallback',o.fallback_rate],['Empty answer',o.empty_rate]]);
+el('flags').textContent=o.approved_with_flags.length+' approved answers flagged for review';
+el('groups').innerHTML=table(['Category','Done','Coverage','Numbers','Approved'],Object.entries(by_category).map(([name,g])=>
+  [name,g.completed,pct(g.mean_coverage),pct(g.numeric_match_rate),pct(g.approval_rate)]));
+el('stages').innerHTML=table(['Stage','P50','P95'],Object.entries({'End to end':o.latency,...o.stages}).map(([name,s])=>[name,sec(s.p50_ms),sec(s.p95_ms)]));
+const u=data.usage;
+el('usage').innerHTML=table(['Attempts with usage','Reported calls','Input','Output','Thinking','Cached','Total tokens'],
+  [[data.usage_attempts+' / '+data.attempts,u.calls,u.input,u.output,u.thinking,u.cached,u.total]])+
+  '<p>Tool requests · '+join(Object.entries(data.tools).map(([name,n])=>name+' × '+n))+'</p>';
+for(const name of Object.keys(by_category)) el('category').add(new Option(name,name));
+el('pending').textContent=data.pending.length?'Pending · '+data.pending.join(', '):'';
+function detail(r){
+  const diagnostics=r.error?'':`
+    <p><b>Review flags</b> · ${join(r.flags)}</p>
+    <p>Matched terms · ${join(r.matched_terms)}<br>Missing terms · ${join(r.missing_terms)}</p>
+    <p>Expected numbers · ${join(r.expected_numbers)}<br>Missing · ${join(r.missing_numbers)}<br>Unexpected · ${join(r.unexpected_numbers)}</p>
+    <p>Expected document · ${esc(r.document_code)}<br>Expected sources · ${join(r.relevant_source_references)}
+    <br>Citation markers · ${join(r.citations)}<br>References found · ${join(r.matched_references)}</p>
+    ${r.facts.length?table(['Expected fact','Term coverage'],r.facts.map(f=>[f.fact,pct(f.coverage)])):''}`;
+  return `<div class="grid"><div class="box"><b>Expected answer</b>\n${esc(r.expected_answer)}</div>
+    <div class="box"><b>Final answer</b>\n${esc(r.error?[r.error_stage,r.error].filter(Boolean).join(' · '):r.answer||'(empty)')}</div></div>
+    ${diagnostics}<p><b>Workflow</b> · ${esc(r.validator_decision||'No decision')} · ${r.retry_count} revisions · ${esc(r.usage?.calls)} reported calls · ${esc(r.usage?.total)} tokens</p>
+    <p>${join(Object.entries(r.stage_latencies_ms||{}).map(([k,v])=>k+' '+sec(v)))}</p>
+    <b>Tool requests</b><ol>${r.tools.map(t=>'<li>'+esc(t)+'</li>').join('')}</ol><small>Interaction · ${esc(r.interaction_id)}</small>`;
+}
+function explore(){
+  const query=el('query').value.toLowerCase(),cat=el('category').value,status=el('status').value;
+  const list=el('list');
+  list.replaceChildren();
+  for(const r of questions){
+    if(cat && cat!==(r.category||'uncategorized'))continue;
+    if(![r.id,r.question,r.answer,r.expected_answer].join(' ').toLowerCase().includes(query))continue;
+    const flags=r.flags||[];
+    const filters={'Approved with flags':r.validator_decision==='APPROVED'&&flags.length,
+      Rejected:r.validator_decision==='REJECTED',Revised:r.retry_count>0,
+      'Numeric mismatch':flags.includes('missing numbers')||flags.includes('unexpected numbers'),
+      'Missing document':r.document_match===false,'Low coverage':flags.includes('low coverage'),'Execution error':r.error};
+    if(status&&!filters[status])continue;
+    const row=document.createElement('details');
+    row.innerHTML=`<summary><b>${esc(r.id)}</b><span>${esc(r.question)}</span>
+      <small>Coverage ${pct(r.coverage)} · ${sec(r.latency_ms)}</small>
+      <div class="${r.error||flags.length?'flag':'ok'}">${esc(r.error?'ERROR':r.validator_decision)}${flags.length?' · '+flags.length+' flags':''}</div></summary>`;
+    row.addEventListener('toggle',()=>{if(row.open&&row.children.length===1)row.insertAdjacentHTML('beforeend',detail(r))});
+    list.append(row);
+  }
+  el('count').textContent=list.children.length+' of '+questions.length;
+}
+for(const id of ['query','category','status'])el(id).oninput=explore;
+explore();
+</script>
+</html>
