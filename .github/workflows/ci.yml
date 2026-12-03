@@ -32,11 +32,31 @@ jobs:
             case "$path" in
               .github/workflows/*|.github/actions/*|.github/scripts/*) app=true; infra=true ;;
               infra/terraform/*) infra=true ;;
-              cmd/*|internal/*|scripts/*|*.go|go.mod|go.sum|Dockerfile|.dockerignore) app=true ;;
+              cmd/*|internal/*|scripts/*|migrations/*|tools/*|Makefile|.env.example|*.go|go.mod|go.sum|Dockerfile|.dockerignore) app=true ;;
             esac
           done < "$RUNNER_TEMP/paths"
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "infra=$infra" >> "$GITHUB_OUTPUT"
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Lint workflows and deployment scripts
+        shell: bash
+        run: |
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
+          for script in .github/scripts/*.sh; do
+            bash -n "$script"
+            shellcheck "$script"
+          done
 
   application:
     needs: changes
@@ -90,19 +110,20 @@ jobs:
 
   required:
     name: PR checks
-    needs: [changes, application, infrastructure]
+    needs: [changes, lint, application, infrastructure]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require all applicable jobs to pass
         env:
+          LINT: ${{ needs.lint.result }}
           CHANGES: ${{ needs.changes.result }}
           APP: ${{ needs.application.result }}
           INFRA: ${{ needs.infrastructure.result }}
           CHECK_APP: ${{ needs.changes.outputs.app }}
           CHECK_INFRA: ${{ needs.changes.outputs.infra }}
         run: |
-          [[ "$CHANGES" == success ]]
+          [[ "$CHANGES" == success && "$LINT" == success ]]
           [[ "$APP" == success || ("$CHECK_APP" == false && "$APP" == skipped) ]]
           [[ "$INFRA" == success || ("$CHECK_INFRA" == false && "$INFRA" == skipped) ]]

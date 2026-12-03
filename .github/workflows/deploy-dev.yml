@@ -47,9 +47,11 @@ jobs:
           [[ "$REGION" =~ ^[a-z]+-[a-z]+[0-9]+$ ]]
           [[ "$ACCOUNT" == "aegis-dev-deploy@$PROJECT.iam.gserviceaccount.com" ]]
           registry="$REGION-docker.pkg.dev"
-          echo "REGISTRY=$registry" >> "$GITHUB_ENV"
-          echo "IMAGE=$registry/$PROJECT/aegis-dev-images/server" >> "$GITHUB_ENV"
-          echo "TAG=$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          {
+            echo "REGISTRY=$registry"
+            echo "IMAGE=$registry/$PROJECT/aegis-dev-images/server"
+            echo "TAG=$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_ENV"
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
@@ -104,7 +106,7 @@ jobs:
           {
             echo "### Dev $MODE"
             echo "Commit: $GITHUB_SHA"
-            printf '\nImage: `%s@%s`\n\nTag: `%s`\n' "$IMAGE" "$digest" "$TAG"
+            printf "\nImage: \`%s@%s\`\n\nTag: \`%s\`\n" "$IMAGE" "$digest" "$TAG"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Update only the server container and verify the ready revision
