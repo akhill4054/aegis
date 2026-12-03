@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -18,7 +19,8 @@ const (
 	defaultLogLevel            = "INFO"
 	defaultLocalModel          = "ollama_chat/qwen3.5:9b"
 	defaultDLPMode             = "cloud"
-	defaultEmbeddingProvider   = "ollama"
+	ProviderOllama             = "ollama"
+	ProviderVertexAI           = "vertex_ai"
 	defaultEmbeddingDimensions = 768
 	defaultPolicyMaxDistance   = 0.50
 )
@@ -26,6 +28,9 @@ const (
 type Config struct {
 	FirebaseProject        string
 	OllamaChatBaseURL      string
+	OllamaEmbeddingBaseURL string
+	LLMProvider            string
+	EmbeddingLocation      string
 	AuditStoreRaw          bool
 	ADKAutoMigrate         bool
 	DatabaseStartupTimeout time.Duration
@@ -50,14 +55,91 @@ type Config struct {
 	PolicyMaxDistance      float64
 }
 
-func Load() (Config, error) {
+func loadEnv() error {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Config{}, fmt.Errorf("load .env: %w", err)
+		return fmt.Errorf("load .env: %w", err)
+	}
+	return nil
+}
+
+func Load() (Config, error) {
+	if err := loadEnv(); err != nil {
+		return Config{}, err
 	}
 	return load(os.Getenv)
 }
 
+// LoadForEmbeddings skips chat and Firebase requirements for ingestion and evaluation.
+func LoadForEmbeddings() (Config, error) {
+	if err := loadEnv(); err != nil {
+		return Config{}, err
+	}
+	return loadShared(os.Getenv)
+}
+
 func load(getenv func(string) string) (Config, error) {
+	cfg, err := loadShared(getenv)
+	if err != nil {
+		return Config{}, err
+	}
+	if cfg.Project == "" {
+		return Config{}, fmt.Errorf("GOOGLE_CLOUD_PROJECT is required")
+	}
+
+	cfg.LLMProvider = strings.ToLower(strings.TrimSpace(getenv("LLM_PROVIDER")))
+	if cfg.LLMProvider == "" {
+		cfg.LLMProvider = ProviderVertexAI
+		if strings.EqualFold(strings.TrimSpace(getenv("USE_LOCAL_MODEL")), "true") {
+			cfg.LLMProvider = ProviderOllama
+		}
+	}
+	cfg.UseLocalModel = cfg.LLMProvider == ProviderOllama
+	cfg.GeminiModel = strings.TrimSpace(getenv("GEMINI_MODEL"))
+	cfg.LocalModel = strings.TrimSpace(getenv("LOCAL_MODEL"))
+	if cfg.LocalModel == "" {
+		cfg.LocalModel = defaultLocalModel
+	}
+
+	switch cfg.LLMProvider {
+	case ProviderVertexAI:
+		if cfg.Location == "" {
+			return Config{}, fmt.Errorf("GOOGLE_CLOUD_LOCATION is required for Vertex AI chat")
+		}
+		if cfg.GeminiModel == "" {
+			return Config{}, fmt.Errorf("GEMINI_MODEL is required for Vertex AI chat")
+		}
+	case ProviderOllama:
+		cfg.OllamaChatBaseURL, err = ollamaEndpoint(getenv, "OLLAMA_CHAT_BASE_URL", cfg.OllamaBaseURL)
+		if err != nil {
+			return Config{}, err
+		}
+		thinkValue, err := required(getenv, "LOCAL_MODEL_THINK")
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.LocalModelThink = strings.EqualFold(thinkValue, "true")
+	default:
+		return Config{}, fmt.Errorf("LLM_PROVIDER must be vertex_ai or ollama")
+	}
+	return cfg, nil
+}
+
+func ollamaEndpoint(getenv func(string) string, name, fallback string) (string, error) {
+	value := strings.TrimSpace(getenv(name))
+	if value == "" {
+		value = fallback
+	}
+	if value == "" {
+		return "", fmt.Errorf("%s or OLLAMA_BASE_URL is required", name)
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("%s or OLLAMA_BASE_URL must be an HTTP(S) base URL without credentials, query or fragment", name)
+	}
+	return value, nil
+}
+
+func loadShared(getenv func(string) string) (Config, error) {
 	host := strings.TrimSpace(getenv("HOST"))
 	if host == "" {
 		host = defaultHost
@@ -72,17 +154,11 @@ func load(getenv func(string) string) (Config, error) {
 		port = parsedPort
 	}
 
-	project, err := required(getenv, "GOOGLE_CLOUD_PROJECT")
-	if err != nil {
-		return Config{}, err
-	}
-	location, err := required(getenv, "GOOGLE_CLOUD_LOCATION")
-	if err != nil {
-		return Config{}, err
-	}
-	model, err := required(getenv, "GEMINI_MODEL")
-	if err != nil {
-		return Config{}, err
+	project := strings.TrimSpace(getenv("GOOGLE_CLOUD_PROJECT"))
+	location := strings.TrimSpace(getenv("GOOGLE_CLOUD_LOCATION"))
+	embeddingLocation := strings.TrimSpace(getenv("EMBEDDING_LOCATION"))
+	if embeddingLocation == "" {
+		embeddingLocation = location
 	}
 
 	appEnv := strings.ToLower(strings.TrimSpace(getenv("APP_ENV")))
@@ -95,24 +171,7 @@ func load(getenv func(string) string) (Config, error) {
 		logLevel = defaultLogLevel
 	}
 
-	useLocalModel := strings.EqualFold(strings.TrimSpace(getenv("USE_LOCAL_MODEL")), "true")
-	localModel := strings.TrimSpace(getenv("LOCAL_MODEL"))
-	if localModel == "" {
-		localModel = defaultLocalModel
-	}
-	ollamaBaseURL, err := required(getenv, "OLLAMA_BASE_URL")
-	if err != nil {
-		return Config{}, err
-	}
-
-	var localModelThink bool
-	if useLocalModel {
-		thinkValue, err := required(getenv, "LOCAL_MODEL_THINK")
-		if err != nil {
-			return Config{}, err
-		}
-		localModelThink = strings.EqualFold(thinkValue, "true")
-	}
+	ollamaBaseURL := strings.TrimSpace(getenv("OLLAMA_BASE_URL"))
 
 	dlpMode := strings.ToLower(strings.TrimSpace(getenv("DLP_MODE")))
 	if dlpMode == "" {
@@ -120,11 +179,17 @@ func load(getenv func(string) string) (Config, error) {
 	}
 
 	embeddingProvider := strings.ToLower(strings.TrimSpace(getenv("EMBEDDING_PROVIDER")))
-	if embeddingProvider == "" {
-		embeddingProvider = defaultEmbeddingProvider
+	switch embeddingProvider {
+	case "", ProviderOllama:
+		embeddingProvider = ProviderOllama
+	case ProviderVertexAI:
+		return Config{}, fmt.Errorf("EMBEDDING_PROVIDER=vertex_ai is not enabled yet")
+	default:
+		return Config{}, fmt.Errorf("unsupported EMBEDDING_PROVIDER (expected ollama)")
 	}
-	if embeddingProvider != "ollama" {
-		return Config{}, fmt.Errorf("unsupported EMBEDDING_PROVIDER %q (only \"ollama\" is supported)", embeddingProvider)
+	embeddingURL, err := ollamaEndpoint(getenv, "OLLAMA_EMBEDDING_BASE_URL", ollamaBaseURL)
+	if err != nil {
+		return Config{}, err
 	}
 
 	embeddingModel, err := required(getenv, "EMBEDDING_MODEL")
@@ -173,7 +238,6 @@ func load(getenv func(string) string) (Config, error) {
 
 	return Config{
 		FirebaseProject:        firebaseProject,
-		OllamaChatBaseURL:      strings.TrimSpace(getenv("OLLAMA_CHAT_BASE_URL")),
 		AuditStoreRaw:          auditRaw,
 		ADKAutoMigrate:         migrate,
 		DatabaseStartupTimeout: timeout,
@@ -182,17 +246,15 @@ func load(getenv func(string) string) (Config, error) {
 		AppEnv:                 appEnv,
 		Project:                project,
 		Location:               location,
-		GeminiModel:            model,
 		DatabaseURL:            strings.TrimSpace(getenv("DATABASE_URL")),
 		LogLevel:               logLevel,
-		UseLocalModel:          useLocalModel,
-		LocalModel:             localModel,
 		OllamaBaseURL:          ollamaBaseURL,
-		LocalModelThink:        localModelThink,
 		DLPMode:                dlpMode,
 		DLPKeyName:             strings.TrimSpace(getenv("DLP_KEY_NAME")),
 		DLPWrappedKey:          strings.TrimSpace(getenv("DLP_WRAPPED_KEY")),
 		EmbeddingProvider:      embeddingProvider,
+		EmbeddingLocation:      embeddingLocation,
+		OllamaEmbeddingBaseURL: embeddingURL,
 		EmbeddingModel:         embeddingModel,
 		EmbeddingDimensions:    embeddingDimensions,
 		PolicyMaxDistance:      policyMaxDistance,

@@ -15,8 +15,7 @@ import (
 )
 
 // NewModel initializes the ADK LLM configured by cfg.
-// When USE_LOCAL_MODEL is true, it connects to Ollama's OpenAI-compatible
-// chat completions endpoint; otherwise it uses Vertex AI Gemini.
+// The configuration loader resolves LLM_PROVIDER and the legacy USE_LOCAL_MODEL flag.
 func NewModel(ctx context.Context, cfg config.Config) (model.LLM, error) {
 	if cfg.UseLocalModel {
 		modelName := stripOllamaPrefix(cfg.LocalModel)
