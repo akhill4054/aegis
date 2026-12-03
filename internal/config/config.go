@@ -183,7 +183,7 @@ func loadShared(getenv func(string) string) (Config, error) {
 	case "", ProviderOllama:
 		embeddingProvider = ProviderOllama
 	case ProviderVertexAI:
-		return Config{}, fmt.Errorf("EMBEDDING_PROVIDER=vertex_ai is not enabled yet")
+		return Config{}, fmt.Errorf("EMBEDDING_PROVIDER=vertex_ai is disabled pending corpus compatibility checks")
 	default:
 		return Config{}, fmt.Errorf("unsupported EMBEDDING_PROVIDER (expected ollama)")
 	}

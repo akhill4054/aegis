@@ -181,7 +181,7 @@ func run(
 	var embedder search.TextEmbedder
 	var knowledgeService *search.KnowledgeService
 	if needsSemantic || needsHybrid {
-		embedder, err = embeddings.NewProvider(cfg)
+		embedder, err = embeddings.NewProviderWithContext(ctx, cfg)
 		if err != nil {
 			return fmt.Errorf("initialize embedder: %w", err)
 		}

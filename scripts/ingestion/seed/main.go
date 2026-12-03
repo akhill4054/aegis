@@ -91,7 +91,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		}
 	}()
 
-	embedder, err := embeddings.NewProvider(cfg)
+	embedder, err := embeddings.NewProviderWithContext(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("initialize embedder: %w", err)
 	}

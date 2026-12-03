@@ -58,7 +58,7 @@ func New(ctx context.Context) (*App, error) {
 	}
 	slog.Info("PII service initialized", "dlp_mode", cfg.DLPMode)
 
-	embedder, err := embeddings.NewProvider(cfg)
+	embedder, err := embeddings.NewProviderWithContext(ctx, cfg)
 	if err != nil {
 		if closeErr := piiService.Close(); closeErr != nil {
 			slog.Warn("Failed to close PII service during cleanup", "error", closeErr)
