@@ -23,16 +23,29 @@ locals {
   } : local.existing_vpc
 }
 
+variable "cloud_sql_disk_limit_gb" {
+  description = "Automatic storage growth ceiling in GB. Zero leaves growth uncapped. Size above current capacity and monitor free space."
+  type        = number
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.cloud_sql_disk_limit_gb == 0 || (var.cloud_sql_disk_limit_gb >= 10 && floor(var.cloud_sql_disk_limit_gb) == var.cloud_sql_disk_limit_gb)
+    error_message = "Use zero or a whole number of at least 10 GB."
+  }
+}
+
 module "cloud_sql" {
   count  = local.use_cloud_sql ? 1 : 0
   source = "../../modules/cloud-sql"
 
-  project_id    = var.project_id
-  region        = var.region
-  name_prefix   = local.name_prefix
-  production    = local.environment == "prod"
-  network       = local.vpc.network
-  runtime_email = module.iam.runtime_email
+  project_id            = var.project_id
+  region                = var.region
+  name_prefix           = local.name_prefix
+  production            = local.environment == "prod"
+  network               = local.vpc.network
+  runtime_email         = module.iam.runtime_email
+  disk_autoresize_limit = var.cloud_sql_disk_limit_gb
 
   depends_on = [google_project_service.api]
 }

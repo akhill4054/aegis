@@ -22,6 +22,11 @@ variable "production" {
   type = bool
 }
 
+variable "disk_autoresize_limit" {
+  type    = number
+  default = 0
+}
+
 resource "google_sql_database_instance" "postgres" {
   project             = var.project_id
   name                = "${var.name_prefix}-postgres"
@@ -37,6 +42,7 @@ resource "google_sql_database_instance" "postgres" {
     connector_enforcement       = "REQUIRED"
     disk_type                   = "PD_SSD"
     disk_autoresize             = true
+    disk_autoresize_limit       = var.disk_autoresize_limit
 
     database_flags {
       name  = "cloudsql.iam_authentication"
