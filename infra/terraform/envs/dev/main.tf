@@ -8,12 +8,22 @@ locals {
   }
 }
 
+variable "registry_retention" {
+  description = "Dry-run cleanup thresholds for untagged images."
+  type = object({
+    untagged_days = optional(number)
+    keep_recent   = optional(number)
+  })
+  default = {}
+}
+
 module "registry" {
   source = "../../modules/artifact-registry"
 
   project_id  = var.project_id
   region      = var.region
   name_prefix = local.name_prefix
+  retention   = var.registry_retention
 
   depends_on = [google_project_service.api]
 }

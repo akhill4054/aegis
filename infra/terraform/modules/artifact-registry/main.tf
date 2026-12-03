@@ -10,6 +10,21 @@ variable "name_prefix" {
   type = string
 }
 
+variable "retention" {
+  description = "Preview cleanup for untagged images only. Immutable tags remain protected."
+  type = object({
+    untagged_days = optional(number, 30)
+    keep_recent   = optional(number, 10)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for value in [var.retention.untagged_days, var.retention.keep_recent] : value >= 1 && floor(value) == value])
+    error_message = "Set positive whole numbers for untagged_days and keep_recent."
+  }
+}
+
 resource "google_artifact_registry_repository" "images" {
   project       = var.project_id
   location      = var.region
@@ -28,15 +43,16 @@ resource "google_artifact_registry_repository" "images" {
     action = "DELETE"
     condition {
       tag_state  = "UNTAGGED"
-      older_than = "2592000s" # 30 days
+      older_than = "${var.retention.untagged_days * 86400}s"
     }
   }
 
+  # Protect recent server versions per package, including untagged builds.
   cleanup_policies {
     id     = "keep-recent"
     action = "KEEP"
     most_recent_versions {
-      keep_count = 10
+      keep_count = var.retention.keep_recent
     }
   }
 }
