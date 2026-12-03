@@ -29,7 +29,7 @@ See the [CI/CD runbook](docs/ci-cd.md) for GitHub setup, releases and rollback, 
 │   └── security/pii/         # Cloud DLP and mock PII protection
 ├── migrations/               # SQL schema migrations
 ├── scripts/
-│   ├── evaluation/           # Retrieval evaluation scripts and datasets
+│   ├── evaluation/           # Retrieval and answer evaluation scripts and datasets
 │   └── ingestion/            # Document preparation and seeding scripts
 ├── tools/                    # Local developer utilities (e.g., DB UI)
 ├── .env.example
@@ -75,5 +75,7 @@ See the [CI/CD runbook](docs/ci-cd.md) for GitHub setup, releases and rollback, 
 | `make db-ui` | Launch the database UI (`tools/db_ui.sh`). |
 | `make ingest INPUT_DIR=<path>` | Ingest documents from `<path>` (`scripts/ingestion/ingest.sh`). |
 | `make eval [DATASET=<path>] [TOP_K=<n>] [THRESHOLD=<f>] [FILTER_IDS_RAW=<ids>] [ARGS="..."]` | Run retrieval evaluation (`scripts/evaluation/evaluate.sh`). |
+| `make eval-answers [LIMIT=3]` | Preview final answer evaluation for free. See [execution and cost controls](scripts/evaluation/README.md#final-answer-evaluation). |
+| `make eval-answers-report RUN_DIR=<path>` | Rescore saved answers and regenerate the offline report. |
 
 Without `air`, you can also start the server directly with `go run ./cmd/server`.
