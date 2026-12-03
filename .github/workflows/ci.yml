@@ -21,6 +21,8 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Check changed lines for whitespace errors
+        run: git diff --check HEAD^1 HEAD
       - id: paths
         name: Compare the PR merge with its base
         shell: bash
@@ -32,7 +34,7 @@ jobs:
             case "$path" in
               .github/workflows/*|.github/actions/*|.github/scripts/*) app=true; infra=true ;;
               infra/terraform/*) infra=true ;;
-              cmd/*|internal/*|scripts/*|migrations/*|tools/*|Makefile|.env.example|*.go|go.mod|go.sum|Dockerfile|.dockerignore) app=true ;;
+              cmd/*|internal/*|scripts/*|migrations/*|tools/*|Makefile|.env.example|*.go|*.py|*requirements.txt|go.mod|go.sum|Dockerfile|.dockerignore) app=true ;;
             esac
           done < "$RUNNER_TEMP/paths"
           echo "app=$app" >> "$GITHUB_OUTPUT"
@@ -73,15 +75,42 @@ jobs:
       - name: Check Go formatting
         shell: bash
         run: |
-          files=$(git ls-files -z '*.go' | xargs -0 -r gofmt -l)
+          files=$(git ls-files -z 'cmd/*.go' 'internal/*.go' | xargs -0 -r gofmt -l)
           if [[ -n "$files" ]]; then
             printf 'Run gofmt on these files:\n%s\n' "$files"
             exit 1
           fi
       - run: go mod download
-      - run: go vet -mod=readonly ./...
-      - run: go build -mod=readonly ./...
+      - run: go vet -mod=readonly ./cmd/... ./internal/...
+      - name: Run Go tests
+        run: go test -mod=readonly -v -count=1 -cover ./cmd/... ./internal/...
+      - run: go build -mod=readonly ./cmd/... ./internal/...
       - run: docker build --platform linux/amd64 .
+
+  python:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Python test dependencies
+        shell: bash
+        run: |
+          python3 -m venv .venv
+          # Omit the macOS-only OCR backend on Linux.
+          git ls-files -z -- ':(glob)**/requirements.txt' |
+            xargs -0 grep -h -v '^ocrmac==' > "$RUNNER_TEMP/requirements.txt"
+          .venv/bin/python -m pip install ruff==0.11.12 -r "$RUNNER_TEMP/requirements.txt"
+      - name: Run Python unit tests
+        shell: bash
+        run: |
+          git ls-files -z -- ':(glob)**/test_*.py' |
+            xargs -0 .venv/bin/python -u -m unittest -v
+      - name: Check Python formatting
+        run: git ls-files -z -- '*.py' | xargs -0 .venv/bin/ruff format --check --
 
   infrastructure:
     needs: changes
@@ -99,7 +128,8 @@ jobs:
         with:
           terraform_version: "1.6.6"
           terraform_wrapper: false
-      - run: terraform fmt -check -diff -recursive infra/terraform
+      - name: Check Terraform formatting
+        run: terraform fmt -check -diff -recursive infra/terraform
       - name: Validate bootstrap and both stacks without remote state
         shell: bash
         run: |
@@ -110,7 +140,7 @@ jobs:
 
   required:
     name: PR checks
-    needs: [changes, lint, application, infrastructure]
+    needs: [changes, lint, application, python, infrastructure]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -120,10 +150,12 @@ jobs:
           LINT: ${{ needs.lint.result }}
           CHANGES: ${{ needs.changes.result }}
           APP: ${{ needs.application.result }}
+          PYTHON: ${{ needs.python.result }}
           INFRA: ${{ needs.infrastructure.result }}
           CHECK_APP: ${{ needs.changes.outputs.app }}
           CHECK_INFRA: ${{ needs.changes.outputs.infra }}
         run: |
           [[ "$CHANGES" == success && "$LINT" == success ]]
           [[ "$APP" == success || ("$CHECK_APP" == false && "$APP" == skipped) ]]
+          [[ "$PYTHON" == success || ("$CHECK_APP" == false && "$PYTHON" == skipped) ]]
           [[ "$INFRA" == success || ("$CHECK_INFRA" == false && "$INFRA" == skipped) ]]
