@@ -1,9 +1,11 @@
 variable "budget" {
   description = "Optional project-wide monthly budget. Configure once per project in the billing account currency."
   type = object({
-    billing_account_id = string
-    monthly_units      = number
-    actual_thresholds  = optional(set(number), [0.25, 0.5, 0.8, 1])
+    billing_account_id               = string
+    monthly_units                    = number
+    actual_thresholds                = optional(set(number), [0.25, 0.5, 0.8, 1])
+    monitoring_notification_channels = optional(set(string), [])
+    pubsub_topic                     = optional(string)
   })
   default = null
 
@@ -17,6 +19,16 @@ variable "budget" {
       false
     )
     error_message = "Supply a billing account ID, positive whole currency units and alert fractions in (0, 1] including 1."
+  }
+
+  validation {
+    condition = var.budget == null ? true : (
+      alltrue([for channel in var.budget.monitoring_notification_channels :
+        can(regex("^projects/[^/[:space:]]+/notificationChannels/[^/[:space:]]+$", channel))
+      ]) &&
+      (var.budget.pubsub_topic == null || can(regex("^projects/[^/[:space:]]+/topics/[^/[:space:]]+$", var.budget.pubsub_topic)))
+    )
+    error_message = "Use full resource names for Monitoring notification channels and the Pub/Sub topic."
   }
 }
 
@@ -52,9 +64,16 @@ resource "google_billing_budget" "project" {
     spend_basis       = "FORECASTED_SPEND"
   }
 
-  all_updates_rule {
-    disable_default_iam_recipients  = false
-    enable_project_level_recipients = true
+  dynamic "all_updates_rule" {
+    for_each = length(var.budget.monitoring_notification_channels) > 0 || var.budget.pubsub_topic != null ? [var.budget] : []
+
+    content {
+      monitoring_notification_channels = length(all_updates_rule.value.monitoring_notification_channels) > 0 ? all_updates_rule.value.monitoring_notification_channels : null
+      pubsub_topic                     = all_updates_rule.value.pubsub_topic
+      schema_version                   = all_updates_rule.value.pubsub_topic != null ? "1.0" : null
+      disable_default_iam_recipients   = false
+      enable_project_level_recipients  = true
+    }
   }
 
   depends_on = [google_project_service.api]
