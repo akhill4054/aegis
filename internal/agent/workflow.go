@@ -54,6 +54,8 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 			return
 		}
 		slog.Info("Workflow started", "interaction_id", interactionID)
+		var usage platform.TokenUsage
+		defer usage.LogSummary(interactionID)
 
 		stageLatenciesMS := make(map[string]int64)
 		state := ctx.Session().State()
@@ -86,7 +88,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 				yield(nil, err)
 				return
 			}
-			platform.LogTokenUsage(event)
+			usage.LogCall(interactionID, event)
 			if !searchingEmitted && hasPolicySearchCall(event) {
 				if !yield(w.statusEvent(ctx, "searching"), nil) {
 					return
@@ -118,7 +120,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 				yield(nil, err)
 				return
 			}
-			platform.LogTokenUsage(event)
+			usage.LogCall(interactionID, event)
 			if !yield(event, nil) {
 				return
 			}
@@ -154,7 +156,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 				yield(nil, err)
 				return
 			}
-			platform.LogTokenUsage(event)
+			usage.LogCall(interactionID, event)
 			if !yield(event, nil) {
 				return
 			}
@@ -180,7 +182,7 @@ func (w *complianceWorkflow) run(ctx agent.InvocationContext) iter.Seq2[*session
 				yield(nil, err)
 				return
 			}
-			platform.LogTokenUsage(event)
+			usage.LogCall(interactionID, event)
 			if !yield(event, nil) {
 				return
 			}
