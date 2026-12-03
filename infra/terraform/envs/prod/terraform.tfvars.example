@@ -5,6 +5,9 @@ database_provider  = "cloud_sql"
 llm_provider       = "vertex_ai"
 embedding_provider = "vertex_ai"
 
+# Preview only. Tagged releases remain immutable.
+# registry_retention = { untagged_days = 30, keep_recent = 10 }
+
 # Use false for both stacks if APIs are managed centrally in a shared project.
 manage_project_apis = true
 dlp_key_name        = "projects/YOUR_PROJECT_ID/locations/LOCATION/keyRings/RING/cryptoKeys/KEY"
@@ -14,6 +17,8 @@ github = null
 
 # Set existing_vpc for private custom endpoints or a preconfigured SQL network.
 # existing_vpc = { network = "app-vpc", subnetwork = "app-run" }
+# Cloud SQL only. A full disk can interrupt writes. Monitor usage before setting a cap.
+# cloud_sql_disk_limit_gb = 0
 # Only used when cloud_sql creates a new network.
 run_subnet_cidr = "10.41.0.0/24"
 
@@ -25,7 +30,7 @@ run_subnet_cidr = "10.41.0.0/24"
 #   wrapped_key_version              = "1"
 #   embedding_model                  = "gemini-embedding-001"
 #   embedding_dimensions             = 768
-#   embedding_location               = "us-central1" # Verify model availability and data residency.
+#   embedding_location               = "us-central1" # Defaults to chat location. Verify embedding model support separately.
 #   policy_max_distance              = null # Application default 0.50. Calibrate for the corpus.
 #   firebase_project_id              = null # Defaults to the stack project
 #   database_startup_timeout_seconds = 0
@@ -39,6 +44,7 @@ run_subnet_cidr = "10.41.0.0/24"
 
 # Optional. In a shared project configure this in one stack only.
 # Replace the illustrative amount with an approved amount in account currency.
+# Include initial corpus embedding, re-indexing and query embedding usage.
 # budget = {
 #   billing_account_id = "YOUR_BILLING_ACCOUNT_ID"
 #   monthly_units      = 100
