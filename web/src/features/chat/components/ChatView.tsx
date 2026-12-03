@@ -15,6 +15,7 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { FeedbackControls } from './FeedbackControls'
+import { MarkdownMessage } from './MarkdownMessage'
 import { SessionSidebar } from './SessionSidebar'
 import { useChat } from '../useChat'
 
@@ -181,9 +182,7 @@ export function ChatView() {
 
                       {message.status === 'complete' && (
                         <>
-                          <div className="text-foreground text-sm leading-relaxed whitespace-pre-wrap">
-                            {message.content}
-                          </div>
+                          <MarkdownMessage content={message.content} />
                           {message.interactionId && (
                             <FeedbackControls
                               currentFeedback={message.feedback}
