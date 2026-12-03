@@ -91,8 +91,11 @@ cannot provision their own trust, state buckets or initial services.
    runtime and deployment identities, secrets metadata and database path.
    Application federation uses the stack's github input. Set up deployment
    environment variables after the provider outputs exist.
-3. Complete [database bootstrap](infrastructure.md#database-bootstrap), supply
-   secret versions outside Terraform and confirm private endpoint access.
+3. Complete [database bootstrap](infrastructure.md#database-bootstrap) and
+   confirm private endpoint access. Supply the wrapped key outside Terraform.
+   For custom PostgreSQL also supply the database URI through Secret Manager.
+   For Cloud SQL grant the IAM database user access before starting Cloud Run
+   and enable `cloud_sql_iam` in the bootstrap stack for automated refresh.
    Run dev **publish-only**. Use its digest for operator creation of the
    [first dev revision](infrastructure.md#first-revision).
 4. Run dev **deploy**. This builds a new image. Record the digest from this

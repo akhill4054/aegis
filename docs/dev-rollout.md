@@ -6,8 +6,8 @@ production and cross-project promotion out of this rollout.
 
 ## Proposed development profile
 
-Use a dedicated dev project, existing PostgreSQL with pgvector, existing
-Ollama embeddings, Vertex chat and cloud DLP. This assumes a reachable
+Use a dedicated dev project, existing PostgreSQL with pgvector,
+Vertex AI chat and embeddings, and cloud DLP. This assumes a reachable
 private network, a suitable KMS key and a development Firebase project.
 If any dependency is unavailable, pause for a revised design and estimate.
 Do not provision Cloud SQL or expose private endpoints as a fallback.
@@ -23,7 +23,7 @@ an existing stack's inputs, since null or missing blocks can remove resources.
   "region": "us-central1",
   "database_provider": "custom",
   "llm_provider": "vertex_ai",
-  "embedding_provider": "custom",
+  "embedding_provider": "vertex_ai",
   "manage_project_apis": true,
   "dlp_key_name": "projects/REPLACE_DEV_PROJECT/locations/REPLACE_LOCATION/keyRings/REPLACE_RING/cryptoKeys/REPLACE_KEY",
   "existing_vpc": {
@@ -78,8 +78,9 @@ contents, state, prompts or responses.
    approval. Record its immutable digest. Replace the null `cloud_run`
    value in the complete operator file using the
    [dev example](../infra/terraform/envs/dev/terraform.tfvars.example).
-   Use the published digest, numeric secret version references, trusted
-   HTTPS Ollama origin and approved Gemini model and endpoint. Confirm
+   Use the published digest, numeric secret version references and approved
+   Gemini chat and embedding locations. Verify the corpus uses
+   `gemini-embedding-001` at 768 dimensions before startup. Confirm
    Firebase audience. Keep minimum zero and maximum one instance.
    For this rollout prefer `audit_store_raw = false`. Disable ADK startup
    migrations only after preparing its tables. Grant invocation only to

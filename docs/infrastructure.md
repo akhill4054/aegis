@@ -20,12 +20,11 @@ flowchart LR
   Run -->|Managed database| Proxy[Cloud SQL Auth Proxy]
   Proxy -->|Private IP| SQL[(Cloud SQL PostgreSQL 16)]
   Run -->|Custom database| DB[(External PostgreSQL)]
-  Run -->|Gemini chat| Vertex[Vertex AI]
-  Run -->|Embeddings and optional chat| Ollama[External Ollama]
+  Run -->|Chat or embeddings| Vertex[Vertex AI]
 ```
 
 The diagram shows alternatives. Each environment selects one PostgreSQL
-backend and one chat model. The server defaults to Ollama embeddings.
+backend and one chat model. Cloud Run uses Vertex AI for both model operations.
 Cloud Run hosts one server per enabled environment. Its proxy sidecar exists
 only with managed SQL. PostgreSQL stores ADK sessions, audit and feedback
 records, policy documents and vectors. The ingestion and evaluation tools
@@ -161,40 +160,23 @@ are explicit and independent of the environment.
 | Input | Values | Purpose |
 | --- | --- | --- |
 | database_provider | cloud_sql, custom | Managed PostgreSQL or an existing pgx-compatible database |
-| llm_provider | vertex_ai, custom | Gemini or an external model endpoint |
-| embedding_provider | vertex_ai, custom | Vertex AI embeddings or an external embedding endpoint |
+| llm_provider | vertex_ai | Gemini chat |
+| embedding_provider | vertex_ai | Gemini embeddings at 768 dimensions |
 
-The Cloud Run module maps these choices to networking, IAM and the existing
-Go configuration. Local processes use their own environment variables.
-The application supports Ollama and Vertex AI embeddings with a 768-dimensional
-database schema. Its custom chat path uses Ollama's OpenAI-compatible interface
-and defaults to the shared Ollama origin. Keep the existing embedding model
-until a coordinated re-embedding migration. Firebase remains external.
-
-Keep credentials, database URLs and secret payloads out of Terraform, including
-local variable files. Use Secret Manager version references for Cloud Run.
+The cloud stacks accept only Vertex AI for chat and embeddings. Local
+application provider options remain independent. Keep credentials, database
+URLs and secret payloads out of Terraform. Use numeric Secret Manager versions.
 
 ## Configuration profiles
 
-The Terraform inputs are independent. The matrix describes the current Terraform Cloud Run module. Each row covers both
-embedding choices, giving eight combinations.
+Both database options use the same Vertex AI prediction grant and Cloud Run
+secret references. If APIs are managed centrally, confirm the platform owner
+has enabled `aiplatform.googleapis.com`.
 
-| PostgreSQL | Chat | Custom embeddings (Ollama) | Vertex AI embeddings |
-| --- | --- | --- | --- |
-| Custom | Vertex AI | Existing pgx URI and reachable Ollama | Blocked |
-| Custom | Custom | Existing pgx URI and reachable Ollama chat and embedding endpoints | Blocked |
-| Cloud SQL | Vertex AI | Private proxy, Vertex IAM and reachable Ollama | Blocked |
-| Cloud SQL | Custom | Private proxy and reachable Ollama chat and embedding endpoints | Blocked |
-
-The [model factory](../internal/agent/model_factory.go) uses Gemini through
-Vertex AI or Ollama's OpenAI-compatible Chat Completions interface under
-`/v1` with the Ollama-specific `think` option. The [embedding client](../internal/embeddings/ollama.go)
-posts model and input to `/api/embed`. Supply the origin without either path.
-There is no configurable bearer token or generic gateway
-adapter. Cloud Run requires HTTPS. Use network access controls and trusted
-certificates. If an endpoint requires credentials the client cannot supply,
-do not deploy against it. Selecting Vertex embeddings can enable its API and
-IAM grant, but the service precondition still blocks this choice in Terraform.
+| Database selection | Connectivity |
+| --- | --- |
+| `custom` | Direct pgx connection to an already reachable PostgreSQL server |
+| `cloud_sql` | Private IP through the Cloud SQL Auth Proxy sidecar |
 
 ### Vertex AI location and model
 
@@ -218,7 +200,7 @@ promoting a new model. Changing a model is independent of image promotion.
 ### Development cloud
 
 Start with the [dev example](../infra/terraform/envs/dev/terraform.tfvars.example).
-A cost-conscious profile uses custom PostgreSQL, Vertex chat, Ollama embeddings
+A cost-conscious profile uses custom PostgreSQL, Vertex AI chat and embeddings
 and a maximum of one server instance. For private dependencies, the following
 excerpt selects an existing VPC. Omit existing_vpc only if all dependencies
 are reachable without it.
@@ -226,22 +208,20 @@ are reachable without it.
 ```hcl
 database_provider  = "custom"
 llm_provider       = "vertex_ai"
-embedding_provider = "custom"
+embedding_provider = "vertex_ai"
 existing_vpc       = { network = "app-vpc", subnetwork = "app-run" }
 ```
 
 ### Production cloud
 
 Start with the [prod example](../infra/terraform/envs/prod/terraform.tfvars.example).
-The baseline uses private Cloud SQL, Vertex chat, Ollama embeddings and up to
-three instances. To use Ollama for both model operations, set llm_provider
-to custom and supply local_model inside cloud_run. Confirm the chosen network
-can reach Ollama before enabling the service.
+The baseline uses private Cloud SQL, Vertex AI chat and embeddings and up to
+three instances.
 
 ```hcl
 database_provider  = "cloud_sql"
 llm_provider       = "vertex_ai"
-embedding_provider = "custom"
+embedding_provider = "vertex_ai"
 run_subnet_cidr    = "10.41.0.0/24"
 ```
 
@@ -388,8 +368,9 @@ bootstrap identity. Never give the deployer project IAM administration.
   administrator must authorize the binding there. The DLP agent receives
   decrypt access on that key only. Shared projects share a DLP service agent
   and project-level permissions. Prefer separate projects for isolation.
-- Each stack defines single-region Secret Manager containers for `DATABASE_URL`
-  and `DLP_WRAPPED_KEY`. An authorized operator must add versions separately
+- Each stack defines a single-region Secret Manager container for
+  `DLP_WRAPPED_KEY`. Only custom PostgreSQL adds `DATABASE_URL`.
+  An authorized operator must add versions separately
   before deployment. Keep [wrapped key material](https://docs.cloud.google.com/sensitive-data-protection/docs/create-wrapped-key)
   and connection strings out of Terraform. The containers have a destroy
   guard. Review retention and recovery requirements before removing the guard
@@ -398,8 +379,10 @@ bootstrap identity. Never give the deployer project IAM administration.
 ### Access boundaries
 
 The runtime gets [DLP User](https://docs.cloud.google.com/iam/docs/roles-permissions/dlp)
-and access to its two secrets. It receives only the prediction permission for
-Vertex AI when selected and Cloud SQL Client only for managed PostgreSQL.
+and access to the selected stack's runtime secrets. It receives the prediction
+permission for Vertex AI. Only managed PostgreSQL adds the project-level
+Cloud SQL Client and Cloud SQL Instance User roles. Review shared-project
+access and restrict database membership to the intended instance.
 Firebase remains external. The deployer can publish to the environment's
 Docker repository and act as its runtime identity. Treat deployment access as
 privileged. The Cloud Run module creates an environment-specific custom
@@ -433,8 +416,8 @@ uses the independent Phase 4B trust configuration. No JSON keys are needed.
 | --- | --- | --- |
 | custom | omitted | No database or network resources |
 | custom | supplied | No database or network resources. Cloud Run uses the existing subnet |
-| cloud_sql | omitted | Dedicated VPC, regional subnet, private services access, instance and database |
-| cloud_sql | supplied | Instance and database on a preconfigured network |
+| cloud_sql | omitted | Dedicated VPC, regional subnet, private services access, instance, database and IAM user |
+| cloud_sql | supplied | Instance, database and IAM user on a preconfigured network |
 
 Local development needs only the application's existing PostgreSQL configuration.
 Dev defaults to custom in the example. Select the provider independently in each
@@ -455,7 +438,7 @@ in the same project. Verify regional subnet capacity, DNS, firewall rules and
 routes to any private custom endpoints. For managed SQL, the network owner
 must already have configured private services access with available address
 space and enabled Service Networking. Terraform does not modify that peering.
-Use this option if a private Ollama host is already reachable on that network.
+Use this option for an existing private PostgreSQL endpoint.
 A newly created VPC does not provide a route to a developer machine.
 
 The Cloud Run module attaches [Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc)
@@ -466,7 +449,10 @@ egress IP need a separate design.
 ### Connections
 
 - **Custom PostgreSQL** — supply a complete PostgreSQL URI as DATABASE_URL
-  outside Terraform. Use verified TLS for remote connections, including
+  in a version of `aegis-dev-database-url` or `aegis-prod-database-url`
+  outside Terraform. Set `cloud_run.database_secret_version` to the numeric
+  version string. Cloud Run resolves the reference as `DATABASE_URL` using
+  the runtime identity. No SQL proxy is created. Use verified TLS for remote connections, including
   `sslmode=verify-full`, matching DNS and a trusted CA. The application's
   key-value converter drops TLS query parameters. A local database must be
   reachable from the runtime network.
@@ -478,23 +464,50 @@ egress IP need a separate design.
   The module sets `--lazy-refresh` so connection information can refresh on
   demand when CPU is throttled between requests. Wait for proxy readiness before starting
   Aegis because it pings PostgreSQL immediately. Allow outbound API access on
-  TCP 443 and private database connectivity on TCP 3307. The existing runtime
-  identity has Cloud SQL Client. The proxy handles encrypted transport to SQL.
-  Point the pgx URI at the loopback listener and database aegis. Use
-  `sslmode=disable` only for that local proxy hop. The proxy still requires a
-  database login. Administrators also need a connector with private reachability.
+  TCP 443 and private database connectivity on TCP 3307. The proxy uses
+  [automatic IAM database authentication](https://docs.cloud.google.com/sql/docs/postgres/iam-logins)
+  with `--auto-iam-authn` and the Cloud Run runtime identity. The server gets
+  a passwordless `DATABASE_URL` environment value with the URL-encoded IAM
+  username, loopback port 5432 and database name. Only the local proxy hop
+  uses `sslmode=disable`. The proxy encrypts the remote connection and renews
+  credentials. Omit `database_secret_version` for Cloud SQL.
+
+### Existing password-based Cloud SQL deployments
+
+Use a separate operator change window. This transition includes user and IAM
+changes outside the automated apply policy. Back up the database and state,
+plan for a possible instance restart and preserve the old database login.
+The existing database secret has `prevent_destroy`. Removing its key from
+Terraform management can block the transition.
+
+1. With the old revision and secret access intact, stage the instance flag,
+   runtime IAM roles and IAM database user. Arrange the database grants below.
+2. Before adopting the final stack, transfer management of the old secret
+   and its runtime accessor binding to a retained operator-managed configuration
+   without deleting either resource. Review the state transition independently.
+   Stop if the proposed change destroys the secret or revokes rollback access.
+3. Remove `database_secret_version`, update the pinned proxy if needed and
+   verify IAM connectivity on a new revision before completing cutover.
+   Retire the legacy login, secret and binding separately only after rollback
+   revisions and other clients no longer depend on them.
 
 ### Database bootstrap
 
-1. Have a database administrator provision credentials outside Terraform.
-   Use separate migration and application roles. Store the application URI
-   in the environment's existing DATABASE_URL secret outside Terraform.
+1. Keep migration and application roles separate. For custom PostgreSQL,
+   provision the application credentials outside Terraform. For Cloud SQL,
+   Terraform enables `cloudsql.iam_authentication` and registers the runtime
+   service account as a [PostgreSQL IAM user](https://docs.cloud.google.com/sql/docs/postgres/add-manage-iam-users).
+   Use the unescaped `cloud_sql.database_user` output for SQL grants, quoted
+   as a PostgreSQL identifier. The name omits `.gserviceaccount.com`.
+   Administrators and ingestion jobs need their own authorized connection paths.
 2. In the target database enable [pgvector](https://docs.cloud.google.com/sql/docs/postgres/extensions)
    with `CREATE EXTENSION IF NOT EXISTS vector;` using an authorized role.
 3. On a fresh database run migrations/001_audit.sql, 002_feedback.sql and
    003_knowledge.sql in order with stop-on-error enabled. Record completed
    migrations externally. These scripts are not safe to replay blindly.
-4. Grant the application required schema usage, table and sequence privileges.
+4. IAM login alone grants no application table privileges. Before creating
+   the service, grant the runtime database user CONNECT on the target database,
+   schema USAGE, required table permissions and required sequence access.
    By default ADK migrates session tables at startup and needs schema creation
    privileges and table ownership. To separate ownership, prepare the ADK
    schema with the matching ADK version under the migration role before
@@ -536,12 +549,13 @@ Never remove externally managed networking as part of stack teardown.
    Other selected resources, including managed SQL, can still incur costs.
 2. Before enabling the service, publish the Linux AMD64 server to the stack's
    image path. Confirm database migrations, ADK permissions, Firebase project,
-   KMS key, model availability and Ollama reachability. For Cloud SQL also
+   KMS key, model availability and database reachability. For Cloud SQL also
    select a reviewed v2 proxy digest from the official proxy repository.
 3. Use the commented `cloud_run` block in the environment example. Supply
    sha256 digests and numeric Secret Manager version IDs. Never put payloads
-   in these fields. The server gets DATABASE_URL and DLP_WRAPPED_KEY through
-   Secret Manager references. Update the version IDs for rotation and retain
+   in these fields. Pin `wrapped_key_version` for both providers and
+   `database_secret_version` only for custom PostgreSQL. For Cloud SQL,
+   confirm the runtime database grants first. Update version IDs for rotation and retain
    old versions while rollback revisions depend on them.
 4. Review and approve the infrastructure change separately. A new revision
    starts the application and can trigger ADK migrations. The deployer receives
@@ -580,15 +594,29 @@ this baseline. The service URI output does not grant access.
 
 ### Model compatibility and releases
 
-The service pins Ollama nomic-embed-text at 768 dimensions to match the
-repository example. Verify the actual corpus model, version and preprocessing
-before enabling. Terraform cannot inspect stored embeddings. Vertex AI
-embeddings are blocked at service creation. The Terraform module still requires
-a Gemini model name even for custom chat. Custom chat requires local_model and
-uses `ollama_base_url` (`OLLAMA_BASE_URL`) unless `ollama_chat_base_url`
-(`OLLAMA_CHAT_BASE_URL`) is set. Cloud Run currently supplies the shared origin for embeddings. Use a reachable, trusted
-network-restricted endpoint with a valid certificate. No endpoint credentials
-are supported here. Do not expose an unauthenticated public Ollama server.
+Set both `llm_provider` and `embedding_provider` to `"vertex_ai"`. Previous
+custom model selections fail validation. Remove obsolete endpoint and local
+model fields. Keep model settings inside the existing `cloud_run` object
+and synchronize the approved inputs with `TF_VARS_DEV_JSON` or
+`TF_VARS_PROD_JSON`. Verify model availability in each location.
+
+```hcl
+embedding_model      = "gemini-embedding-001"
+embedding_dimensions = 768
+embedding_location   = "us-central1"
+```
+
+The embedding model and dimensions above are the only supported values.
+If omitted, the embedding location inherits `vertex_location`, then the
+stack region. The optional `policy_max_distance` overrides the application
+default of 0.50. Calibrate it for the selected corpus.
+
+Before changing providers, deploy a compatible server image and verify the
+[corpus migration](#changing-embedding-models) and rollback target. Terraform
+does not re-embed data or inspect the corpus. Coordinate dev traffic with the
+database switch because a new revision can immediately serve requests.
+Discard pending plans after updating stack inputs. IAM changes or API
+enablement require the operator path under the existing CI update policy.
 
 Terraform owns the initial server image, proxy digest, environment and runtime
 settings. Subsequent releases update only the container named server by digest.
@@ -661,8 +689,10 @@ Both stacks allow zero idle Cloud Run instances. The default service maximum
 is one in dev and three in prod. SQL continues billing while idle. The SSD
 assumption uses about $0.17/GiB-month and storage may grow automatically.
 Add actual backup and recovery storage, requests, networking, logs, DLP, KMS,
-Secret Manager, state storage and any external hosting separately. Local
-Ollama avoids Vertex inference charges only when no calls reach Vertex AI.
+Secret Manager, state storage and any external hosting separately. The estimates above exclude embedding charges.
+Account for embedding requests during initial ingestion, re-embedding,
+evaluation and live queries. Review project quotas before a bulk load.
+Cloud Run instance limits do not constrain separately run ingestion jobs.
 
 ### Image retention
 
@@ -760,6 +790,12 @@ and apply can read them under the same stack’s plans prefix. [GCS listing](htt
 is bucket-wide, so object names in a shared bucket are visible to both jobs.
 Use dedicated state buckets to isolate names. Review inherited grants because
 conditional bindings cannot narrow permissions granted elsewhere.
+
+For managed PostgreSQL set `stacks.<env>.cloud_sql_iam = true` in bootstrap
+before enabling automated refresh. This independent flag adds project-level
+`cloudsql.users.list` to the refresh role for plan and apply so the Google
+provider can read the IAM user. It defaults to false. Leave it off for custom
+PostgreSQL. User creation and database grants stay with operators.
 
 The following flags default to false. They add permissions only to apply.
 
@@ -1008,7 +1044,7 @@ raw customer data, state contents and saved plans out of tickets and logs.
 | Platform | Confirm stack, billing account, region, ownership of APIs, network ranges and private state isolation. Review cost and availability assumptions. | Project and region, state prefix, budget owner, approved estimate and recovery targets |
 | Identity | Confirm Firebase project, DLP agent key access, approved internal callers and GitHub reviewer protections. Review inherited privileges. | Identity names, key resource name, reviewer groups and approval record |
 | Database | Confirm extension, application schema, ADK permissions, corpus compatibility and a recoverable backup. | Migration and corpus revisions, restore evidence and recovery owner |
-| Application | Confirm external Ollama capacity, TLS and reachability, model availability, secret versions and runtime limits. | Server and proxy digests, model artifact identifiers and secret version numbers |
+| Application | Confirm database TLS and reachability, model availability, secret versions and runtime limits. | Server and proxy digests, model artifact identifiers and secret version numbers |
 | Release | Follow the [initial rollout](ci-cd.md#first-release-in-an-empty-project) in dev first. Validate IAM, state locking, plan access, approval enforcement and actual traffic before production. | Workflow run IDs, approved commit, service revision and previous rollback target |
 | Operations | Review readiness, authenticated buffered and streaming behavior, audit retention, log access, costs and rollback results with synthetic data during an approved rollout. | Deployment decision, on-call contact, incident path and outstanding risks |
 
@@ -1028,7 +1064,8 @@ availability and data handling requirements before serving real traffic.
 - **Database loss:** stop writes, preserve the affected instance and restore
   to an isolated target under the database owner's recovery procedure. Confirm
   schema, extension, sessions, audits and vectors before approving cutover.
-  Update the connection secret version and proxy target together where needed.
+  For custom PostgreSQL update the connection secret version. For Cloud SQL
+  verify the proxy target, IAM user and database grants on the restored instance.
   A replacement instance outside the stack needs operator reconciliation.
 - **State or lock incident:** suspend writers and confirm no operation is
   active before operator intervention. Follow [state recovery](#private-gcs-state-bootstrap).
@@ -1058,9 +1095,10 @@ destructive change separately. Do not use a blanket project deletion.
    approved target before removing the service and its deployment binding.
    Confirm that no remaining revisions or operators need the secret versions.
 5. **Retire managed data and networking.** Follow [SQL protection removal](#cost-and-recovery).
-   Remove managed SQL before private services access, the reserved range,
+   Reassign owned objects and revoke grants before dropping the IAM database
+   user. Remove managed SQL before private services access, the reserved range,
    subnet and dedicated network. Stop if any other service uses the connection.
-   Leave custom databases, existing networks, Firebase, KMS and Ollama intact.
+   Leave custom databases, existing networks, Firebase and KMS intact.
 6. **Reconcile retained resources.** Decide whether to retain or separately
    retire the registry and protected secret containers. The shared secret
    definitions use prevent_destroy. Review any change to that guard before

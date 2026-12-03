@@ -3,7 +3,7 @@ region     = "us-central1"
 
 database_provider  = "cloud_sql"
 llm_provider       = "vertex_ai"
-embedding_provider = "custom"
+embedding_provider = "vertex_ai"
 
 # Use false for both stacks if APIs are managed centrally in a shared project.
 manage_project_apis = true
@@ -19,22 +19,22 @@ run_subnet_cidr = "10.41.0.0/24"
 
 # Omit cloud_run during bootstrap. Replace all placeholders before enabling.
 # cloud_run = {
-#   image_digest            = "sha256:SERVER_DIGEST"
-#   proxy_digest            = "sha256:PROXY_V2_DIGEST" # Only for cloud_sql
-#   database_secret_version = "1"
-#   wrapped_key_version     = "1"
-#   ollama_base_url                  = "https://ollama.example.invalid"
-#   ollama_chat_base_url             = null # Defaults to ollama_base_url
+#   image_digest                     = "sha256:SERVER_DIGEST"
+#   proxy_digest                     = "sha256:PROXY_V2_DIGEST" # Only for cloud_sql
+#   # For custom PostgreSQL only, omit proxy_digest and set database_secret_version instead.
+#   wrapped_key_version              = "1"
+#   embedding_model                  = "gemini-embedding-001"
+#   embedding_dimensions             = 768
+#   embedding_location               = "us-central1" # Verify model availability and data residency.
+#   policy_max_distance              = null # Application default 0.50. Calibrate for the corpus.
 #   firebase_project_id              = null # Defaults to the stack project
 #   database_startup_timeout_seconds = 0
 #   audit_store_raw                  = true
 #   adk_auto_migrate                 = true
 #   invoker_service_accounts         = []
-#   gemini_model            = "gemini-3.5-flash-lite"
-#   vertex_location         = "us" # Model endpoint, independent of the Cloud Run region
-#   local_model             = "qwen3.5:9b" # Only for custom chat
-#   local_model_think       = true
-#   max_instances           = 3
+#   gemini_model                     = "gemini-3.5-flash-lite"
+#   vertex_location                  = "us" # Model endpoint, independent of the Cloud Run region
+#   max_instances                    = 3
 # }
 
 # Optional. In a shared project configure this in one stack only.
