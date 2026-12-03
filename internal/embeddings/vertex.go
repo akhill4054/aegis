@@ -24,6 +24,10 @@ type vertexEmbedder struct {
 	slots  chan struct{}
 }
 
+func (e *vertexEmbedder) EmbeddingInfo() (provider, model string) {
+	return config.ProviderVertexAI, vertexModel
+}
+
 func newVertexEmbedder(ctx context.Context, cfg config.Config) (*vertexEmbedder, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -21,6 +21,10 @@ type Embedder struct {
 	client     *http.Client
 }
 
+func (e *Embedder) EmbeddingInfo() (provider, model string) {
+	return config.ProviderOllama, e.model
+}
+
 func newOllamaEmbedder(cfg config.Config) (*Embedder, error) {
 	origin := cfg.OllamaEmbeddingBaseURL
 	if origin == "" {
