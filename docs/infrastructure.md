@@ -103,7 +103,7 @@ can incur charges.
 | `LLM_PROVIDER` | Explicit `vertex_ai` or `ollama` takes precedence. When blank, `USE_LOCAL_MODEL=true` selects Ollama and the default is Vertex AI. |
 | `OLLAMA_CHAT_BASE_URL` | Optional Ollama chat endpoint. Defaults to `OLLAMA_BASE_URL`. Ollama chat still requires `LOCAL_MODEL_THINK`. |
 | `OLLAMA_EMBEDDING_BASE_URL` | Optional embedding endpoint. Defaults independently to `OLLAMA_BASE_URL`. |
-| `EMBEDDING_PROVIDER` | Defaults to `ollama`. Selecting `vertex_ai` fails during configuration until support is enabled. |
+| `EMBEDDING_PROVIDER` | Defaults to `ollama`. Selecting `vertex_ai` fails during configuration pending corpus compatibility checks. |
 | `EMBEDDING_MODEL` and `EMBEDDING_DIMENSIONS` | Supply the existing corpus model. Dimensions default to 768. |
 | `EMBEDDING_LOCATION` | Defaults to `GOOGLE_CLOUD_LOCATION`. Ollama ignores this setting. |
 
@@ -189,7 +189,7 @@ embedding choices, giving eight combinations.
 
 The [model factory](../internal/agent/model_factory.go) uses Gemini through
 Vertex AI or Ollama's OpenAI-compatible Chat Completions interface under
-`/v1` with the Ollama-specific `think` option. The [embedding client](../internal/embeddings/embeddings.go)
+`/v1` with the Ollama-specific `think` option. The [embedding client](../internal/embeddings/ollama.go)
 posts model and input to `/api/embed`. Supply the origin without either path.
 There is no configurable bearer token or generic gateway
 adapter. Cloud Run requires HTTPS. Use network access controls and trusted
@@ -254,13 +254,30 @@ The examples leave federation, alerts and repository promotion access off.
 Review those choices before rollout. A custom database still needs a runtime
 DATABASE_URL secret in Cloud Run.
 
+### Vertex embedding adapter (inactive)
+
+The [Vertex adapter](../internal/embeddings/vertex.go) targets
+`gemini-embedding-001` at 768 dimensions with Application Default Credentials,
+`GOOGLE_CLOUD_PROJECT` and `EMBEDDING_LOCATION` (defaults to
+`GOOGLE_CLOUD_LOCATION`). Configuration and Cloud Run still block activation.
+Keep the current Ollama settings until the corpus and retrieval threshold
+have been verified for the new model. There is no cross-provider fallback.
+
+Queries use `RETRIEVAL_QUERY` and chunks use `RETRIEVAL_DOCUMENT`.
+Each request carries one preprocessed input. The adapter requests no
+truncation and rejects truncated responses. Review oversized chunks before
+re-ingesting. A failed batch returns no partial vectors. Queries and document
+workers share four concurrent request slots per adapter, with up to three
+SDK attempts per input, a 60-second request deadline and a 120-second
+batch deadline. These limits do not cap total usage across instances.
+
 ### Changing embedding models
 
 The [knowledge schema](../migrations/003_knowledge.sql) stores VECTOR(768).
 The client checks vector length, but a different model can produce incompatible
 vectors of the same length. The schema does not enforce model identity.
 
-1. Record the existing model artifact, dimension, [preprocessing](../internal/embeddings/preprocess.go)
+1. Record the existing model artifact, dimension, [preprocessing](../internal/embeddings/preprocess/preprocess.go)
    revision and retrieval threshold with the corpus release. Confirm the
    ingestion, evaluation and serving configurations agree. Stop if provenance
    is unknown. An Ollama model name alone cannot identify a mutable artifact.
