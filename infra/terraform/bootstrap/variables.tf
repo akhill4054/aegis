@@ -33,6 +33,11 @@ variable "stacks" {
   nullable = false
 
   validation {
+    condition     = alltrue([for stack in var.stacks : !stack.cloud_sql_ready || stack.cloud_sql_iam])
+    error_message = "cloud_sql_ready requires cloud_sql_iam so Terraform can refresh the runtime database user."
+  }
+
+  validation {
     condition = length(var.stacks) > 0 && alltrue([
       for env, stack in var.stacks : contains(["dev", "prod"], env) &&
       can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", stack.project_id)) &&
