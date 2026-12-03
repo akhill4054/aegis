@@ -45,8 +45,8 @@ from the run URL for plan_run or dev_run. Never substitute the display number.
 | --- | --- | --- | --- |
 | dev | No | aegis-dev-deploy | GCP_REGION |
 | prod | **Required** for all modes | aegis-prod-deploy | GCP_REGION, DEV_GCP_PROJECT_ID, DEV_GCP_REGION |
-| terraform-plan-dev | No | aegis-dev-tf-plan | TF_STATE_BUCKET, TF_STATE_PREFIX, TF_VARS_JSON |
-| terraform-plan-prod | No | aegis-prod-tf-plan | TF_STATE_BUCKET, TF_STATE_PREFIX, TF_VARS_JSON |
+| terraform-plan-dev | No | aegis-dev-tf-plan | TF_STATE_BUCKET, TF_STATE_PREFIX |
+| terraform-plan-prod | No | aegis-prod-tf-plan | TF_STATE_BUCKET, TF_STATE_PREFIX |
 | terraform-apply-dev | **Required** | aegis-dev-tf-apply | TF_STATE_BUCKET, TF_STATE_PREFIX |
 | terraform-apply-prod | **Required** | aegis-prod-tf-apply | TF_STATE_BUCKET, TF_STATE_PREFIX |
 
@@ -59,13 +59,22 @@ and **GCP_WORKLOAD_IDENTITY_PROVIDER** (full provider resource name).
 - For Terraform, use the bootstrap output `github_environments` keyed by
   the exact row name. Apply entries exist only after enabling apply.
   Check the state prefixes are `aegis/dev` and `aegis/prod`.
-- TF_VARS_JSON is a complete JSON object for the relevant root, supplied
-  separately in each plan environment. Match the operator's approved inputs,
-  including optional blocks in use. An omitted block can request deletion.
-  The example tfvars files use HCL and cannot be pasted directly as JSON.
-  After a variable change, discard pending plans and dispatch a fresh plan.
-  Apply uses the saved inputs, so a change outside Git will not invalidate an
-  existing plan automatically.
+- Keep one approved non-secret JSON file per stack outside Git. Use it
+  for operator work and copy its exact contents to the repository variable
+  `TF_VARS_DEV_JSON` or `TF_VARS_PROD_JSON`. Replace the former plan-only
+  `TF_VARS_JSON` and remove any environment overrides. Repository variables
+  are visible to other workflows. Include only values approved for that
+  audience. Convert the HCL examples to JSON and include all enabled blocks
+  because omissions can request deletion.
+- Compare the SHA-256 of the exact JSON bytes with the plan summary.
+  Apply looks up the saved plan using the same hash. Even whitespace changes
+  require a new plan. Cancel queued runs when editing variables because they
+  may already have captured the old inputs.
+- Before enabling federation, record the environment rules and confirm
+  a reviewer other than the dispatcher is available. Check approval history
+  access during the authorized rollout. Review inherited deployer grants.
+  Service update permission can change runtime settings beyond the image
+  and traffic. Restrict workflow edits and review template changes separately.
 
 ## First release in an empty project
 
@@ -114,7 +123,9 @@ Inspect the actual fields and cost impact. An allowed address alone does not
 establish that a change is safe. Creation, replacement, deletion, IAM and
 mixed changes require the operator process. Plans with no managed changes
 produce no artifact. Dispatch a new plan after 24 hours, a main branch change,
-stale state or partial failure. Never retry an old apply run.
+stale state, a deployment, input changes or partial failure. Cloud Run
+updates require a matching live UID and reconciled generation. Freeze
+external changes through apply. Never retry an old apply run.
 
 ### Application
 
@@ -127,7 +138,10 @@ its image digest before switching traffic.
 
 Production pins traffic to a revision. A Terraform change can create a ready
 revision without moving traffic. Review the template and use production deploy
-with the approved image to activate it. Dev expects all traffic to follow
+with the approved image to activate it. When the serving revision differs
+from the latest created revision, review both configurations and supply
+`expected_serving_revision` with the current 100% traffic target. This also
+applies after rollback. Reconcile the template first if it is unsafe. Dev expects all traffic to follow
 latest. Inspect pinned or split traffic before trying another deployment.
 
 | Symptom | Operator response |

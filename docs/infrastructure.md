@@ -195,7 +195,7 @@ If vertex_location is omitted, the existing region fallback remains in
 effect. For this model the module checks the documented location list.
 Standard PayGo supports global, us and eu. Confirm access and billing mode
 before selecting asia-south1. Other models need their own availability check.
-Existing local settings and GitHub TF_VARS_JSON must be updated separately.
+Existing local settings and the GitHub stack variable must be updated separately.
 Review function calling, response validation and SSE behavior in dev before
 promoting a new model. Changing a model is independent of image promotion.
 
@@ -647,10 +647,12 @@ runs for the same pull request.
 
 | Changed paths | Checks |
 | --- | --- |
-| Go files, cmd, internal, scripts, go.mod, go.sum, Dockerfile or .dockerignore | Repository-wide gofmt, go vet, Go build and Linux AMD64 Docker build |
+| Go files, cmd, internal, scripts, go.mod, go.sum, Dockerfile, .dockerignore, migrations, tools, Makefile or .env.example | Repository-wide gofmt, go vet, Go build and Linux AMD64 Docker build |
 | infra/terraform | Recursive Terraform formatting and validation of bootstrap, dev and prod with remote backends disabled and read-only provider locks |
 | .github/workflows, .github/actions or .github/scripts | Both jobs |
-| Documentation only outside these paths | Change detection and PR checks |
+| Every PR including documentation | Change detection, actionlint, Bash syntax, ShellCheck and PR checks |
+
+Migration changes trigger application checks without running SQL.
 
 The workflow uses the Go version in go.mod and Terraform 1.6.6. Runners need
 network access for public dependencies and images. CI requires no cloud identity,
@@ -752,17 +754,19 @@ pull request or scheduled event starts either workflow.
    the operator identity first. Enable only the update permissions needed.
    Protect main and require review of workflows, local actions and Terraform.
 2. Configure the five bootstrap output variables for each GitHub environment.
-   In each plan environment add **TF_VARS_JSON**, a JSON object containing
+   Set repository variables **TF_VARS_DEV_JSON** and **TF_VARS_PROD_JSON**
+   from the approved operator JSON files. Each object contains
    the full non-secret stack configuration corresponding to its tfvars example.
    Include the actual project ID, region, provider selections, API management
    flag, KMS resource name and all enabled optional blocks. Omitted blocks
-   can propose removals. Supply secret version numbers only. Apply consumes
-   the saved inputs and does not read this variable again.
+   can propose removals. Supply secret version numbers only. Plan and apply use
+   the same input hash. Follow the [variable migration steps](ci-cd.md)
+   before dispatching. Discard old plans.
 3. Treat [saved plans](https://developer.hashicorp.com/terraform/cli/commands/plan)
    and their rendered text as sensitive. The [shared action](../.github/actions/terraform/action.yml)
    validates the account and backend identifiers, authenticates via OIDC and
    initializes Terraform with the committed provider lock. Plans go under
-   `aegis/<stack>/plans/<project>/<run-id>/<sha256>/` in the private state bucket.
+   `aegis/<stack>/plans/<project>/<input-sha256>/<run-id>/<sha256>/` in the private state bucket.
    The planner gets create-only access there and apply gets read access.
    Grant designated reviewers read access to the review.txt objects using
    the environment prefix and filename suffix. Restrict other writers.
@@ -791,8 +795,10 @@ pull request or scheduled event starts either workflow.
    and rejects absent or self-only approval.
 4. Apply checks repository, workflow path, event, attempt, successful conclusion,
    commit and current main head. It rejects plans aged 24 hours or more,
-   verifies the downloaded digest, repeats the update policy and applies the
-   saved binary with state locking. Both workflows share a concurrency group
+   verifies the downloaded digest, repeats the update policy and checks Cloud Run
+   updates against the live service UID, generation, observed generation
+   and readiness before applying the saved binary with state locking.
+   External changes between this check and apply remain possible. Both workflows share a concurrency group
    per stack. GitHub can replace a pending run with a newer queued run.
 5. Dispatch a fresh plan after configuration changes, stale state, expired
    approval windows or partial failure. Do not rerun old jobs. For rollback,
@@ -830,7 +836,7 @@ in GitHub. The repository and service names follow the dev naming convention.
    Copy only the sha256 digest including its prefix after the @ character
    into the dev cloud_run.image_digest input.
 3. Complete the Phase 3C prerequisites and use the operator process for service
-   creation. Keep TF_VARS_JSON in sync. Publish-only skips Cloud Run entirely
+   creation. Keep TF_VARS_DEV_JSON in sync. Publish-only skips Cloud Run entirely
    and incurs registry storage costs when run.
 
 ### Subsequent releases
@@ -872,7 +878,7 @@ No mode builds an image or migrates the database.
 3. Once that identity exists, set promotion_project_id in the **dev** stack
    to the production project ID, even for a shared project. Have the operator
    review and provision this repository-level Artifact Registry Reader grant.
-   Keep the dev plan environment's TF_VARS_JSON consistent. Leaving the
+   Keep the repository's TF_VARS_DEV_JSON consistent. Leaving the
    setting null grants no promotion access through this resource.
 4. Confirm the production registry exists. For deploy and rollback, also
    confirm the service exists with its service-level deployment binding.
@@ -911,7 +917,11 @@ reports Ready. The script checks the previous target again before switching
 Traffic stays pinned to the selected revision. Terraform ignores traffic
 routing and the server image. After a Terraform change creates a revision,
 review the new configuration and use deploy with an approved dev image to
-activate it. Coordinate console changes separately. Readiness checks do not
+activate it. If the latest created revision differs from the serving one,
+compare both revisions, including runtime identity, secrets, proxy and
+migration settings. Correct the latest template before deploying if needed.
+Supply the serving revision as `expected_serving_revision` for deploy only.
+The new image inherits the latest template. Coordinate console changes separately. Readiness checks do not
 exercise authenticated requests, SSE or model output.
 
 For rollback, select the previous known-good production revision and verify
