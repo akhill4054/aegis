@@ -35,9 +35,7 @@ def compute_id_ranking_metrics(
     Returns ``None`` values when ``expected_chunk_ids`` is missing or empty.
     """
     relevant = {
-        str(cid).strip()
-        for cid in (expected_chunk_ids or [])
-        if str(cid).strip()
+        str(cid).strip() for cid in (expected_chunk_ids or []) if str(cid).strip()
     }
     if not relevant:
         return {

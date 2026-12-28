@@ -516,7 +516,11 @@ def main() -> int:
         if path.is_file() and path.suffix.lower() == ".pdf"
     )
 
-    log.info("Starting document preparation input_dir=%s output_dir=%s", input_dir, output_dir)
+    log.info(
+        "Starting document preparation input_dir=%s output_dir=%s",
+        input_dir,
+        output_dir,
+    )
 
     if not pdf_files:
         log.warning("No PDF files found in %s", input_dir)
@@ -555,7 +559,11 @@ def main() -> int:
                 len(result["chunks"]),
                 result["output_jsonl"],
             )
-            log.debug("Document metadata for %s: %s", path.name, json.dumps(result["metadata"]))
+            log.debug(
+                "Document metadata for %s: %s",
+                path.name,
+                json.dumps(result["metadata"]),
+            )
 
     log.info("Document preparation complete: succeeded=%d failed=%d", succeeded, failed)
     return 1 if failed > 0 else 0
