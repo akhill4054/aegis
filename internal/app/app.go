@@ -45,7 +45,7 @@ func New(ctx context.Context) (*App, error) {
 		"location", cfg.Location,
 	)
 
-	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	pool, err := database.ConnectWithStartupTimeout(ctx, cfg.DatabaseURL, cfg.DatabaseStartupTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
@@ -58,7 +58,7 @@ func New(ctx context.Context) (*App, error) {
 	}
 	slog.Info("PII service initialized", "dlp_mode", cfg.DLPMode)
 
-	embedder, err := embeddings.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+	embedder, err := embeddings.NewProviderWithContext(ctx, cfg)
 	if err != nil {
 		if closeErr := piiService.Close(); closeErr != nil {
 			slog.Warn("Failed to close PII service during cleanup", "error", closeErr)
@@ -89,7 +89,7 @@ func New(ctx context.Context) (*App, error) {
 	}
 	slog.Info("Agent initialized", "use_local_model", cfg.UseLocalModel)
 
-	sessionService, err := database.NewSessionService(pool)
+	sessionService, err := database.NewSessionService(pool, cfg.ADKAutoMigrate)
 	if err != nil {
 		if closeErr := piiService.Close(); closeErr != nil {
 			slog.Warn("Failed to close PII service during cleanup", "error", closeErr)

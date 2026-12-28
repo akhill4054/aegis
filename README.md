@@ -4,6 +4,8 @@ A zero-trust, AI-powered banking assistant built with Go and Google ADK. It uses
 
 The system retrieves relevant banking policies and uses a multi-agent loop to generate and validate responses. It maintains audit logs for traceability and supports buffered and SSE-based streaming responses.
 
+See the [CI/CD runbook](docs/ci-cd.md) for GitHub setup, releases and rollback, and the [infrastructure guide](docs/infrastructure.md) for Terraform and Cloud Run configuration.
+
 ## Project Structure
 
 ```text
@@ -11,7 +13,9 @@ The system retrieves relevant banking policies and uses a multi-agent loop to ge
 ├── cmd/
 │   ├── adk/                  # ADK web UI runner
 │   └── server/               # HTTP server entrypoint
-├── configs/                  # Non-secret application configs
+├── .github/                  # Pull request checks and manual releases
+├── docs/                     # Infrastructure guide and CI/CD runbook
+├── infra/terraform/          # Bootstrap, environment roots and modules
 ├── internal/
 │   ├── agent/                # ADK agents, workflows, callbacks, and tools
 │   ├── api/                  # HTTP handlers, routes, schemas, and SSE helpers
@@ -38,13 +42,15 @@ The system retrieves relevant banking policies and uses a multi-agent loop to ge
 
 - Go `1.26.12` or later
 - PostgreSQL with the `pgvector` extension
-- Google Cloud project with Vertex AI (and Cloud DLP for PII protection) enabled
-- Google Cloud CLI for local Application Default Credentials (ADC)
+- Existing Firebase Authentication project for the HTTP server
+- Ollama or Vertex AI for embeddings and chat
+- Vertex AI for Gemini chat and Cloud DLP with an existing KMS key for cloud PII protection when selected
+- Application Default Credentials (ADC) for Google integrations
 - [`air`](https://github.com/air-verse/air) for live reload (`go install github.com/air-verse/air@latest`)
 
 ## Setup
 
-1. Copy `.env.example` to `.env` and fill in your environment values.
+1. Copy `.env.example` to an ignored `.env` if one does not already exist. Review [local development](docs/infrastructure.md#local-development) and [database bootstrap](docs/infrastructure.md#database-bootstrap) first.
 2. Authenticate locally with Google Cloud:
 
    ```sh

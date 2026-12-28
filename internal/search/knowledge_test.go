@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"maps"
 	"reflect"
 	"testing"
 
@@ -17,6 +18,10 @@ func (fakePII) Tokenize(_ context.Context, text, _ string) (string, error) {
 type fakeEmbedder struct {
 	queryVec []float64
 	docVecs  [][]float64
+}
+
+func (fakeEmbedder) EmbeddingInfo() (provider, model string) {
+	return "test-provider", "test-model"
 }
 
 func (f fakeEmbedder) EmbedText(_ context.Context, _ string) ([]float64, error) {
@@ -125,5 +130,42 @@ func TestKnowledgeService_SearchPolicies_Defaults(t *testing.T) {
 	}
 	if !reflect.DeepEqual(results, []models.PolicySearchResult{{Content: "match"}}) {
 		t.Fatalf("unexpected results: %+v", results)
+	}
+}
+
+func TestKnowledgeService_AddPolicy_EmbeddingMetadata(t *testing.T) {
+	repo := &fakeKnowledgeRepo{}
+	svc := NewKnowledgeService(repo, fakePII{}, fakeEmbedder{}, 0)
+	original := map[string]any{
+		"title":                "Deposits",
+		"embedding_provider":   "old",
+		"embedding_model":      "old-model",
+		"embedding_dimensions": 768,
+	}
+	input := maps.Clone(original)
+	_, err := svc.AddPolicy(context.Background(), models.AddPolicyParams{
+		DocumentCode: "DOC",
+		Policies: []models.PolicyChunkInput{
+			{Content: "first", Metadata: input},
+			{Content: "second"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(input, original) {
+		t.Fatalf("input metadata changed: %v", input)
+	}
+	if len(repo.gotChunks) != 2 {
+		t.Fatalf("got %d chunks, want 2", len(repo.gotChunks))
+	}
+	for i, chunk := range repo.gotChunks {
+		want := map[string]any{"embedding_provider": "test-provider", "embedding_model": "test-model", "embedding_dimensions": 2}
+		if i == 0 {
+			want["title"] = "Deposits"
+		}
+		if !reflect.DeepEqual(chunk.Metadata, want) {
+			t.Errorf("chunk %d metadata = %v, want %v", i, chunk.Metadata, want)
+		}
 	}
 }

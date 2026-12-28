@@ -39,13 +39,13 @@ func run(ctx context.Context) error {
 	defer a.Close()
 	slog.Info("Starting Aegis server", "app_env", a.Config.AppEnv, "address", a.Config.Address())
 
-	authClient, err := auth.NewFirebaseAuthClient(ctx, a.Config.Project)
+	authClient, err := auth.NewFirebaseAuthClient(ctx, a.Config.FirebaseProject)
 	if err != nil {
 		return fmt.Errorf("initialize Firebase auth: %w", err)
 	}
 	slog.Info("Firebase auth client initialized", "project", a.Config.Project)
 
-	auditService := audit.NewService(auditrepo.NewAuditRepository(a.Pool))
+	auditService := audit.NewService(auditrepo.NewAuditRepository(a.Pool, a.Config.AuditStoreRaw))
 	chatService, err := chat.NewChatService(a.RootAgent, a.SessionService, a.PIIService, auditService)
 	if err != nil {
 		return fmt.Errorf("initialize chat service: %w", err)

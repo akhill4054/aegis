@@ -1,18 +1,18 @@
-package embeddings_test
+package preprocess_test
 
 import (
 	"reflect"
 	"strings"
 	"testing"
 
-	"aegis/internal/embeddings"
+	"aegis/internal/embeddings/preprocess"
 )
 
 func TestPreprocessDocument_EmptyAndWhitespace(t *testing.T) {
-	if got := embeddings.PreprocessDocument(""); got != "" {
+	if got := preprocess.Document(""); got != "" {
 		t.Fatalf("PreprocessDocument(\"\") = %q, want \"\"", got)
 	}
-	if got := embeddings.PreprocessDocument("   \t\r\n\n\v\r  "); got != "" {
+	if got := preprocess.Document("   \t\r\n\n\v\r  "); got != "" {
 		t.Fatalf("PreprocessDocument(whitespace) = %q, want \"\"", got)
 	}
 }
@@ -67,7 +67,7 @@ func TestPreprocessDocument_UnicodeAndArtifactNormalization(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := embeddings.PreprocessDocument(tc.input); got != tc.want {
+			if got := preprocess.Document(tc.input); got != tc.want {
 				t.Fatalf("PreprocessDocument(%q) = %q, want %q", tc.input, got, tc.want)
 			}
 		})
@@ -129,7 +129,7 @@ func TestPreprocessDocument_WhitespaceAndTableAlignment(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := embeddings.PreprocessDocument(tc.input); got != tc.want {
+			if got := preprocess.Document(tc.input); got != tc.want {
 				t.Fatalf("PreprocessDocument(%q) = %q, want %q", tc.input, got, tc.want)
 			}
 		})
@@ -196,7 +196,7 @@ func TestPreprocessDocument_LineWrapRepair(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := embeddings.PreprocessDocument(tc.input); got != tc.want {
+			if got := preprocess.Document(tc.input); got != tc.want {
 				t.Fatalf("PreprocessDocument(%q) = %q, want %q", tc.input, got, tc.want)
 			}
 		})
@@ -223,7 +223,7 @@ func TestPreprocessDocument_PreservesStructure(t *testing.T) {
 	}, "\n")
 
 	want := strings.Replace(input, "7.0%", "7%", 1)
-	if got := embeddings.PreprocessDocument(input); got != want {
+	if got := preprocess.Document(input); got != want {
 		t.Fatalf("structural lines were modified:\ngot:\n%s\n\nwant:\n%s", got, want)
 	}
 }
@@ -243,7 +243,7 @@ func TestPreprocessDocument_StandalonePageNumbersRemoved(t *testing.T) {
 	}, "\n")
 
 	want := "Opening clause.\nClosing clause."
-	if got := embeddings.PreprocessDocument(input); got != want {
+	if got := preprocess.Document(input); got != want {
 		t.Fatalf("PreprocessDocument() = %q, want %q", got, want)
 	}
 }
@@ -257,16 +257,16 @@ func TestPreprocessDocument_FormFeedSplitsPagesAndRemovesBoilerplate(t *testing.
 	input := strings.Join(pages, "\f")
 	want := "First page content\n\nSecond page content\n\nThird page content"
 
-	if got := embeddings.PreprocessDocument(input); got != want {
+	if got := preprocess.Document(input); got != want {
 		t.Fatalf("PreprocessDocument() = %q, want %q", got, want)
 	}
 }
 
 func TestPreprocessDocuments_EmptyAndNil(t *testing.T) {
-	if got := embeddings.PreprocessDocuments(nil); got != nil {
+	if got := preprocess.Documents(nil); got != nil {
 		t.Fatalf("PreprocessDocuments(nil) = %#v, want nil", got)
 	}
-	if got := embeddings.PreprocessDocuments([]string{}); got != nil {
+	if got := preprocess.Documents([]string{}); got != nil {
 		t.Fatalf("PreprocessDocuments([]) = %#v, want nil", got)
 	}
 }
@@ -282,7 +282,7 @@ func TestPreprocessDocuments_BatchBoilerplateAndImmutability(t *testing.T) {
 		snapshot := append([]string(nil), input...)
 
 		want := []string{"Body A", "Body B", "Body C", "Body D"}
-		got := embeddings.PreprocessDocuments(input)
+		got := preprocess.Documents(input)
 
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("PreprocessDocuments() = %#v, want %#v", got, want)
@@ -304,7 +304,7 @@ func TestPreprocessDocuments_BatchBoilerplateAndImmutability(t *testing.T) {
 			"RBI/2025/003\n\nMinimum balance Rs. 30000",
 		}
 
-		if got := embeddings.PreprocessDocuments(input); !reflect.DeepEqual(got, want) {
+		if got := preprocess.Documents(input); !reflect.DeepEqual(got, want) {
 			t.Fatalf("PreprocessDocuments() = %#v, want %#v", got, want)
 		}
 	})
@@ -317,7 +317,7 @@ func TestPreprocessDocuments_BatchBoilerplateAndImmutability(t *testing.T) {
 		}
 		want := append([]string(nil), input...)
 
-		if got := embeddings.PreprocessDocuments(input); !reflect.DeepEqual(got, want) {
+		if got := preprocess.Documents(input); !reflect.DeepEqual(got, want) {
 			t.Fatalf("PreprocessDocuments() = %#v, want %#v", got, want)
 		}
 	})
@@ -332,7 +332,7 @@ func TestPreprocessDocuments_BatchBoilerplateAndImmutability(t *testing.T) {
 			"Repeated Header\n\nBody B.",
 		}
 
-		if got := embeddings.PreprocessDocuments(input); !reflect.DeepEqual(got, want) {
+		if got := preprocess.Documents(input); !reflect.DeepEqual(got, want) {
 			t.Fatalf("PreprocessDocuments() = %#v, want %#v", got, want)
 		}
 	})
@@ -349,7 +349,7 @@ func TestPreprocessDocuments_BatchBoilerplateAndImmutability(t *testing.T) {
 		}
 		want := append([]string(nil), input...)
 
-		if got := embeddings.PreprocessDocuments(input); !reflect.DeepEqual(got, want) {
+		if got := preprocess.Documents(input); !reflect.DeepEqual(got, want) {
 			t.Fatalf("PreprocessDocuments() = %#v, want %#v", got, want)
 		}
 	})
@@ -363,7 +363,7 @@ func TestPreprocessDocuments_BatchBoilerplateAndImmutability(t *testing.T) {
 		}
 		want := append([]string(nil), input...)
 
-		if got := embeddings.PreprocessDocuments(input); !reflect.DeepEqual(got, want) {
+		if got := preprocess.Documents(input); !reflect.DeepEqual(got, want) {
 			t.Fatalf("PreprocessDocuments() = %#v, want %#v", got, want)
 		}
 	})
@@ -405,7 +405,7 @@ func TestPreprocessQuery(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := embeddings.PreprocessQuery(tc.input); got != tc.want {
+			if got := preprocess.Query(tc.input); got != tc.want {
 				t.Fatalf("PreprocessQuery(%q) = %q, want %q", tc.input, got, tc.want)
 			}
 		})
@@ -436,12 +436,12 @@ func TestNormalizeNumbers(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := embeddings.NormalizeNumbers(tc.input)
+			got := preprocess.NormalizeNumbers(tc.input)
 			if got != tc.want {
 				t.Fatalf("NormalizeNumbers(%q) = %q, want %q", tc.input, got, tc.want)
 			}
 			// Verify idempotency.
-			if twice := embeddings.NormalizeNumbers(got); twice != got {
+			if twice := preprocess.NormalizeNumbers(got); twice != got {
 				t.Fatalf("NormalizeNumbers not idempotent: %q -> %q", got, twice)
 			}
 		})
@@ -449,18 +449,18 @@ func TestNormalizeNumbers(t *testing.T) {
 }
 
 func TestPreprocessing_NumericConsistencyAndIdempotency(t *testing.T) {
-	docA := embeddings.PreprocessDocument("Minimum deposit is ₹5,00,000 at 10.50%.")
-	docB := embeddings.PreprocessDocument("Minimum deposit is ₹500000 at 10.5%.")
-	queryA := embeddings.PreprocessQuery("Minimum deposit is ₹5,00,000 at 10.50%.")
-	queryB := embeddings.PreprocessQuery("Minimum deposit is ₹500000 at 10.5%.")
+	docA := preprocess.Document("Minimum deposit is ₹5,00,000 at 10.50%.")
+	docB := preprocess.Document("Minimum deposit is ₹500000 at 10.5%.")
+	queryA := preprocess.Query("Minimum deposit is ₹5,00,000 at 10.50%.")
+	queryB := preprocess.Query("Minimum deposit is ₹500000 at 10.5%.")
 
 	if docA != docB || queryA != queryB || docA != queryA {
 		t.Fatalf("numeric forms diverged: docA=%q docB=%q queryA=%q queryB=%q", docA, docB, queryA, queryB)
 	}
-	if got := embeddings.PreprocessDocument(docA); got != docA {
+	if got := preprocess.Document(docA); got != docA {
 		t.Fatalf("PreprocessDocument not idempotent: %q -> %q", docA, got)
 	}
-	if got := embeddings.PreprocessQuery(queryA); got != queryA {
+	if got := preprocess.Query(queryA); got != queryA {
 		t.Fatalf("PreprocessQuery not idempotent: %q -> %q", queryA, got)
 	}
 }

@@ -37,7 +37,7 @@ type chunkLine struct {
 }
 
 func main() {
-	cfg, err := config.Load()
+	cfg, err := config.LoadForEmbeddings()
 	if err != nil {
 		platform.SetupLogging(os.Getenv("LOG_LEVEL"), platform.UseJSONLogs(os.Getenv("APP_ENV")))
 		slog.Error("Failed to load configuration", "error", err)
@@ -91,7 +91,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		}
 	}()
 
-	embedder, err := embeddings.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+	embedder, err := embeddings.NewProviderWithContext(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("initialize embedder: %w", err)
 	}

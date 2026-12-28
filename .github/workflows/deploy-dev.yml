@@ -1,0 +1,145 @@
+name: Deploy development
+run-name: Dev ${{ inputs.mode }} at ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Publish only for bootstrap or update the existing dev service
+        type: choice
+        options: [publish-only, deploy]
+        default: publish-only
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+# Serialize with dev infrastructure changes to the same service.
+concurrency:
+  group: terraform-dev
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: dev
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION }}
+      ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      SERVICE: aegis-dev-server
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check the dev target
+        run: |
+          [[ "$MODE" == publish-only || "$MODE" == deploy ]]
+          [[ "$PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+          [[ "$REGION" =~ ^[a-z]+-[a-z]+[0-9]+$ ]]
+          [[ "$ACCOUNT" == "aegis-dev-deploy@$PROJECT.iam.gserviceaccount.com" ]]
+          registry="$REGION-docker.pkg.dev"
+          {
+            echo "REGISTRY=$registry"
+            echo "IMAGE=$registry/$PROJECT/aegis-dev-images/server"
+            echo "TAG=$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Validate application and build the Linux image
+        run: |
+          files=$(git ls-files -z '*.go' | xargs -0 -r gofmt -l)
+          if [[ -n "$files" ]]; then
+            printf 'Run gofmt on these files:\n%s\n' "$files"
+            exit 1
+          fi
+          go vet -mod=readonly ./...
+          go build -mod=readonly ./...
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$TAG" .
+
+      - name: Reject superseded commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        with:
+          version: "595.0.0"
+
+      - name: Check existing service and traffic before deployment
+        if: inputs.mode == 'deploy'
+        run: |
+          gcloud run services describe "$SERVICE" --project="$PROJECT" --region="$REGION" --format=json |
+            jq -e --arg account "aegis-dev-runtime@$PROJECT.iam.gserviceaccount.com" '
+              .spec.template.spec.serviceAccountName == $account and
+              any(.spec.template.spec.containers[]; .name == "server") and
+              any(.spec.traffic[]; .latestRevision == true and .percent == 100)
+            ' > /dev/null || {
+              echo "::error::Check the dev service, runtime account and traffic. Bootstrap or rollback may be in progress."
+              exit 1
+            }
+
+      - name: Publish and resolve the immutable digest
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gcloud auth configure-docker "$REGISTRY" --quiet
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          docker push "$IMAGE:$TAG"
+          digest=$(gcloud artifacts docker images describe "$IMAGE:$TAG" \
+            --project="$PROJECT" --format='value(image_summary.digest)')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Dev $MODE"
+            echo "Commit: $GITHUB_SHA"
+            printf "\nImage: \`%s@%s\`\n\nTag: \`%s\`\n" "$IMAGE" "$digest" "$TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update only the server container and verify the ready revision
+        if: inputs.mode == 'deploy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          target="$IMAGE@$DIGEST"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          gcloud run services update "$SERVICE" --project="$PROJECT" --region="$REGION" \
+            --quiet --container=server --image="$target"
+          revision=$(gcloud run services describe "$SERVICE" --project="$PROJECT" --region="$REGION" --format=json |
+            jq -er --arg target "$target" '
+              .status.latestCreatedRevisionName as $rev |
+              select($rev != null and .status.latestReadyRevisionName == $rev) |
+              select(any(.status.conditions[]; .type == "Ready" and .status == "True")) |
+              select(any(.spec.template.spec.containers[]; .name == "server" and .image == $target)) |
+              select(any(.status.traffic[]; .revisionName == $rev and .percent == 100)) |
+              $rev')
+          echo "Ready revision: $revision (100% of dev traffic)" >> "$GITHUB_STEP_SUMMARY"
+          jq -n --arg tag "$TAG" --arg image "$target" --arg revision "$revision" \
+            '{tag: $tag, image: $image, revision: $revision}' > "$RUNNER_TEMP/release.json"
+
+      - name: Record verified deployment for promotion
+        if: inputs.mode == 'deploy'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dev-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release.json
+          if-no-files-found: error

@@ -1,0 +1,55 @@
+project_id = "YOUR_PROJECT_ID"
+region     = "us-central1"
+
+database_provider  = "cloud_sql"
+llm_provider       = "vertex_ai"
+embedding_provider = "vertex_ai"
+
+# Preview only. Tagged releases remain immutable.
+# registry_retention = { untagged_days = 30, keep_recent = 10 }
+
+# Use false for both stacks if APIs are managed centrally in a shared project.
+manage_project_apis = true
+dlp_key_name        = "projects/YOUR_PROJECT_ID/locations/LOCATION/keyRings/RING/cryptoKeys/KEY"
+
+# Leave disabled until the GitHub environment and reviewers are configured.
+github = null
+
+# Set existing_vpc for private custom endpoints or a preconfigured SQL network.
+# existing_vpc = { network = "app-vpc", subnetwork = "app-run" }
+# Cloud SQL only. A full disk can interrupt writes. Monitor usage before setting a cap.
+# cloud_sql_disk_limit_gb = 0
+# Only used when cloud_sql creates a new network.
+run_subnet_cidr = "10.41.0.0/24"
+
+# Omit cloud_run during bootstrap. Replace all placeholders before enabling.
+# cloud_run = {
+#   image_digest                     = "sha256:SERVER_DIGEST"
+#   proxy_digest                     = "sha256:PROXY_V2_DIGEST" # Only for cloud_sql
+#   # For custom PostgreSQL only, omit proxy_digest and set database_secret_version instead.
+#   wrapped_key_version              = "1"
+#   embedding_model                  = "gemini-embedding-001"
+#   embedding_dimensions             = 768
+#   embedding_location               = "us-central1" # Defaults to chat location. Verify embedding model support separately.
+#   policy_max_distance              = null # Application default 0.50. Calibrate for the corpus.
+#   firebase_project_id              = null # Defaults to the stack project
+#   database_startup_timeout_seconds = 0
+#   audit_store_raw                  = true
+#   adk_auto_migrate                 = true
+#   invoker_service_accounts         = []
+#   gemini_model                     = "gemini-3.5-flash-lite"
+#   vertex_location                  = "us" # Model endpoint, independent of the Cloud Run region
+#   max_instances                    = 3
+# }
+
+# Optional. In a shared project configure this in one stack only.
+# Replace the illustrative amount with an approved amount in account currency.
+# Include initial corpus embedding, re-indexing and query embedding usage.
+# budget = {
+#   billing_account_id = "YOUR_BILLING_ACCOUNT_ID"
+#   monthly_units      = 100
+#   actual_thresholds  = [0.25, 0.5, 0.8, 1]
+#   # Optional existing destinations. Omit both for default billing notifications.
+#   # monitoring_notification_channels = ["projects/example-project/notificationChannels/123456789"]
+#   # pubsub_topic                     = "projects/example-project/topics/budget-alerts"
+# }

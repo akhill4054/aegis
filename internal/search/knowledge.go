@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 
 	"aegis/internal/search/models"
@@ -21,6 +22,7 @@ type PIIProtector interface {
 
 // TextEmbedder generates vector embeddings for queries and policy chunks.
 type TextEmbedder interface {
+	EmbeddingInfo() (provider, model string)
 	EmbedText(ctx context.Context, text string) ([]float64, error)
 	EmbedDocuments(ctx context.Context, texts []string) ([][]float64, error)
 }
@@ -116,13 +118,20 @@ func (s *KnowledgeService) AddPolicy(ctx context.Context, p models.AddPolicyPara
 	}
 	slog.Info("Generated policy chunk embeddings", "document_code", documentCode, "embedding_count", len(embeddings))
 
+	provider, model := s.embedder.EmbeddingInfo()
 	records := make([]models.PolicyChunkRecord, len(sanitizedContents))
 	for i := range sanitizedContents {
+		metadata := make(map[string]any, len(p.Policies[i].Metadata)+3)
+		maps.Copy(metadata, p.Policies[i].Metadata)
+		metadata["embedding_provider"] = provider
+		metadata["embedding_model"] = model
+		metadata["embedding_dimensions"] = len(embeddings[i])
+
 		records[i] = models.PolicyChunkRecord{
 			ChunkIndex: chunkIndices[i],
 			Content:    sanitizedContents[i],
 			Embedding:  embeddings[i],
-			Metadata:   p.Policies[i].Metadata,
+			Metadata:   metadata,
 		}
 	}
 

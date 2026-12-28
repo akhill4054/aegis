@@ -1,4 +1,4 @@
-package embeddings
+package preprocess
 
 import (
 	"regexp"
@@ -48,10 +48,10 @@ var (
 	excessNewlinesRe  = regexp.MustCompile(`\n{3,}`)
 )
 
-// PreprocessDocument runs the full deterministic text cleaning pipeline on a single
+// Document runs the full deterministic text cleaning pipeline on a single
 // policy or regulatory document while preserving meaningful document structure.
 // The original input string is never modified.
-func PreprocessDocument(text string) string {
+func Document(text string) string {
 	if text == "" {
 		return ""
 	}
@@ -60,11 +60,11 @@ func PreprocessDocument(text string) string {
 	return finalizeDocument(prepared)
 }
 
-// PreprocessDocuments preprocesses a batch of documents/chunks into a new slice,
+// Documents preprocesses a batch of documents/chunks into a new slice,
 // leaving the caller's slice and strings unchanged. When enough items are present,
 // repetitive edge headers and footers are removed conservatively across the batch
 // before line-wrap repair merges edge lines with body text.
-func PreprocessDocuments(texts []string) []string {
+func Documents(texts []string) []string {
 	if len(texts) == 0 {
 		return nil
 	}
@@ -112,10 +112,10 @@ func finalizeDocument(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// PreprocessQuery applies normalization compatible with document preprocessing
+// Query applies normalization compatible with document preprocessing
 // to query text before generating query embeddings. It intentionally avoids
 // line-wrap repair and boilerplate removal.
-func PreprocessQuery(query string) string {
+func Query(query string) string {
 	if query == "" {
 		return ""
 	}

@@ -69,7 +69,7 @@ func main() {
 	flag.StringVar(&mode, "mode", modeHybrid, "retrieval mode: semantic, keyword, hybrid, or all")
 	flag.Parse()
 
-	cfg, err := config.Load()
+	cfg, err := config.LoadForEmbeddings()
 	if err != nil {
 		platform.SetupLogging(os.Getenv("LOG_LEVEL"), platform.UseJSONLogs(os.Getenv("APP_ENV")))
 		slog.Error("Failed to load configuration", "error", err)
@@ -178,10 +178,10 @@ func run(
 		}
 	}
 
-	var embedder *embeddings.Embedder
+	var embedder search.TextEmbedder
 	var knowledgeService *search.KnowledgeService
 	if needsSemantic || needsHybrid {
-		embedder, err = embeddings.NewEmbedder(cfg.OllamaBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+		embedder, err = embeddings.NewProviderWithContext(ctx, cfg)
 		if err != nil {
 			return fmt.Errorf("initialize embedder: %w", err)
 		}

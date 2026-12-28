@@ -1,0 +1,55 @@
+name: Initialize Aegis Terraform
+description: Authenticate the selected stack with OIDC and initialize its locked backend
+inputs:
+  provider:
+    description: GitHub workload identity provider
+    required: true
+  account:
+    description: Job service account
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check environment configuration
+      shell: bash
+      env:
+        ACCOUNT: ${{ inputs.account }}
+      run: |
+        [[ "$STACK" == dev || "$STACK" == prod ]]
+        [[ "$PROJECT" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+        [[ "$BUCKET" =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]]
+        [[ "$PREFIX" == "aegis/$STACK" ]]
+        [[ "$ACCOUNT" == "aegis-$STACK-tf-$OPERATION@$PROJECT.iam.gserviceaccount.com" ]]
+    - name: Bind the plan location to the approved stack inputs
+      shell: bash
+      env:
+        CONFIG: ${{ vars[env.STACK == 'prod' && 'TF_VARS_PROD_JSON' || 'TF_VARS_DEV_JSON'] }}
+      run: |
+        umask 077
+        file="$RUNNER_TEMP/stack.tfvars.json"
+        jq -es --arg project "$PROJECT" '
+          select(length == 1) | .[0] | select(type == "object" and .project_id == $project)
+        ' <<< "$CONFIG" > /dev/null
+        printf '%s' "$CONFIG" > "$file"
+        hash=$(sha256sum "$file" | cut -d' ' -f1)
+        echo "CONFIG_HASH=$hash" >> "$GITHUB_ENV"
+        echo "Stack input SHA-256: $hash" >> "$GITHUB_STEP_SUMMARY"
+    - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+      with:
+        terraform_version: "1.6.6"
+        terraform_wrapper: false
+    - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+      with:
+        project_id: ${{ env.PROJECT }}
+        workload_identity_provider: ${{ inputs.provider }}
+        service_account: ${{ inputs.account }}
+    - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      with:
+        version: "595.0.0"
+    - name: Initialize remote state and validate
+      shell: bash
+      run: |
+        cd "infra/terraform/envs/$STACK"
+        terraform init -no-color -input=false -lockfile=readonly \
+          -backend-config="bucket=$BUCKET" -backend-config="prefix=$PREFIX"
+        terraform validate -no-color
