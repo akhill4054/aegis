@@ -96,7 +96,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		return fmt.Errorf("initialize embedder: %w", err)
 	}
 
-	knowledgeRepo := searchrepo.NewKnowledgeRepository(pool)
+	knowledgeRepo := searchrepo.NewKnowledgeRepository(pool, cfg.PolicyMinTermCoverage)
 	knowledgeService := search.NewKnowledgeService(
 		knowledgeRepo,
 		piiService,

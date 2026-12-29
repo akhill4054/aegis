@@ -72,11 +72,12 @@ ingest:
 	./scripts/ingestion/ingest.sh "$(INPUT_DIR)"
 
 # Run the retrieval evaluation pipeline (Go search + Python scoring).
-# Usage: make eval [DATASET=<path>] [TOP_K=<n>] [THRESHOLD=<float>] [FILTER_IDS_RAW=<ids>] [INSPECT_EVAL=1] [SEARCH_OUTPUT=<path>] [OUTPUT=<path>] [ARGS="..."]
+# Usage: make eval [MIN_TERM_COVERAGE=<float>] [DATASET=<path>] [TOP_K=<n>] [THRESHOLD=<float>] [FILTER_IDS_RAW=<ids>] [INSPECT_EVAL=1] [SEARCH_OUTPUT=<path>] [OUTPUT=<path>] [ARGS="..."]
 # Example: make eval DATASET=scripts/evaluation/datasets/001_banking_qa_sample.jsonl TOP_K=5 THRESHOLD=0.6 INSPECT_EVAL=1
 eval:
 	./scripts/evaluation/evaluate.sh \
 		$(if $(DATASET),"$(DATASET)") \
+		$(if $(MIN_TERM_COVERAGE),--min-term-coverage "$(MIN_TERM_COVERAGE)") \
 		$(if $(TOP_K),--top-k "$(TOP_K)") \
 		$(if $(THRESHOLD),--threshold "$(THRESHOLD)") \
 		$(if $(FILTER_IDS_RAW),--filter-ids-raw "$(FILTER_IDS_RAW)") \
@@ -84,3 +85,11 @@ eval:
 		$(if $(SEARCH_OUTPUT),--search-output "$(SEARCH_OUTPUT)") \
 		$(if $(OUTPUT),--output "$(OUTPUT)") \
 		$(ARGS)
+
+.PHONY: eval-answers eval-answers-report
+# Paid execution requires RUN=1 on this make invocation and a question selection.
+eval-answers:
+	PYTHON_BIN="$(PYTHON_BIN)" ./scripts/evaluation/evaluate_answers.sh $(if $(and $(filter command,$(origin RUN)),$(filter 1,$(RUN))),--run)
+
+eval-answers-report:
+	PYTHON_BIN="$(PYTHON_BIN)" ./scripts/evaluation/evaluate_answers.sh --report-only

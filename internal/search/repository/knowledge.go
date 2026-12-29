@@ -23,12 +23,13 @@ const (
 
 // KnowledgeRepository manages PostgreSQL/pgvector persistence for documents and policy chunks.
 type KnowledgeRepository struct {
-	pool *pgxpool.Pool
+	pool        *pgxpool.Pool
+	minCoverage float64
 }
 
 // NewKnowledgeRepository creates a KnowledgeRepository backed by pool.
-func NewKnowledgeRepository(pool *pgxpool.Pool) *KnowledgeRepository {
-	return &KnowledgeRepository{pool: pool}
+func NewKnowledgeRepository(pool *pgxpool.Pool, minCoverage float64) *KnowledgeRepository {
+	return &KnowledgeRepository{pool: pool, minCoverage: minCoverage}
 }
 
 const upsertDocumentQuery = `
@@ -150,6 +151,37 @@ func (r *KnowledgeRepository) ReplaceDocumentPolicies(
 	return documentID, nil
 }
 
+// Standalone and hybrid queries share the same lexical candidates. PostgreSQL
+// quotes each distinct English lexeme before constructing the OR expression.
+const keywordCandidates = `
+	WITH terms AS (
+		SELECT tsvector_to_array(to_tsvector('english', $1)) AS words
+	), query_terms AS (
+		SELECT words, (SELECT string_agg(array_to_tsvector(ARRAY[word])::text, ' | ')::tsquery
+			FROM unnest(words) AS word) AS q FROM terms
+	), lexical AS (
+		SELECT c.id, c.chunk_index, ts_rank_cd(c.fts, t.q) AS score
+		FROM policy_chunks c
+		JOIN documents d ON d.id = c.document_id
+		CROSS JOIN query_terms t
+		WHERE c.fts @@ t.q AND ($2::float8 = 0 OR
+			(SELECT count(*) FROM unnest(t.words) AS word
+			WHERE word = ANY(tsvector_to_array(c.fts))) >= $2::float8 * cardinality(t.words))
+			%s
+		ORDER BY score DESC, c.chunk_index, c.id LIMIT $3
+	)`
+
+// SearchKeywords returns the lexical ranking before reciprocal rank fusion.
+func (r *KnowledgeRepository) SearchKeywords(ctx context.Context, query string, topK int) ([]models.PolicySearchResult, error) {
+	sql := fmt.Sprintf(keywordCandidates, "") + `
+		SELECT d.id, d.document_code, d.metadata, c.id, c.chunk_index, c.content, c.metadata,
+			0::float8 AS distance, 0::float8 AS rrf_score, l.score
+		FROM lexical l JOIN policy_chunks c ON c.id = l.id
+		JOIN documents d ON d.id = c.document_id
+		ORDER BY l.score DESC, c.chunk_index, c.id`
+	return r.queryChunks(ctx, sql, strings.TrimSpace(query), r.minCoverage, topK)
+}
+
 // SearchPolicyChunks performs hybrid retrieval over policy chunks by combining
 // dense pgvector cosine similarity with PostgreSQL full-text search (FTS),
 // then fusing both ranked candidate sets with Reciprocal Rank Fusion (RRF).
@@ -173,14 +205,9 @@ func (r *KnowledgeRepository) SearchPolicyChunks(
 	candidateLimit := max(minCandidateLimit, opts.TopK*candidateLimitMultiplier)
 
 	args := []any{
-		vectorLiteral,            // $1
-		strings.TrimSpace(query), // $2
-		maxDistance,              // $3
-		candidateLimit,           // $4
-		opts.TopK,                // $5
-		defaultRRFK,              // $6
-		defaultSemanticWeight,    // $7
-		defaultKeywordWeight,     // $8
+		strings.TrimSpace(query), r.minCoverage, candidateLimit,
+		vectorLiteral, maxDistance, opts.TopK,
+		defaultRRFK, defaultSemanticWeight, defaultKeywordWeight,
 	}
 
 	sharedFilters := make([]string, 0, 2)
@@ -193,33 +220,21 @@ func (r *KnowledgeRepository) SearchPolicyChunks(
 		sharedFilters = append(sharedFilters, fmt.Sprintf("d.id = $%d", len(args)))
 	}
 
-	semanticConds := append([]string{"c.embedding <=> $1::vector <= $3"}, sharedFilters...)
-	keywordConds := append([]string{"c.fts @@ websearch_to_tsquery('english', $2)"}, sharedFilters...)
-
-	sqlQuery := fmt.Sprintf(`
-		-- 1. Dense vector branch: rank top candidates by cosine distance within maxDistance ($3).
-		WITH semantic AS (
-			SELECT
-				c.id,
-				ROW_NUMBER() OVER (ORDER BY c.embedding <=> $1::vector ASC, c.chunk_index ASC) AS rank_ix
-			FROM policy_chunks AS c
-			JOIN documents AS d ON d.id = c.document_id
-			WHERE %s
-			ORDER BY c.embedding <=> $1::vector ASC, c.chunk_index ASC
-			LIMIT $4
-		),
-		-- 2. Full-text branch: rank top candidates matching the english websearch query ($2) by cover density.
-		keyword AS (
-			SELECT
-				c.id,
-				ROW_NUMBER() OVER (ORDER BY ts_rank_cd(c.fts, websearch_to_tsquery('english', $2)) DESC, c.chunk_index ASC) AS rank_ix
-			FROM policy_chunks AS c
-			JOIN documents AS d ON d.id = c.document_id
-			WHERE %s
-			ORDER BY ts_rank_cd(c.fts, websearch_to_tsquery('english', $2)) DESC, c.chunk_index ASC
-			LIMIT $4
+	filters := ""
+	if len(sharedFilters) > 0 {
+		filters = " AND " + strings.Join(sharedFilters, " AND ")
+	}
+	sqlQuery := fmt.Sprintf(keywordCandidates, filters) + `,
+		semantic AS (
+			SELECT c.id, ROW_NUMBER() OVER (ORDER BY c.embedding <=> $4::vector, c.chunk_index, c.id) AS rank_ix
+			FROM policy_chunks c JOIN documents d ON d.id = c.document_id
+			WHERE c.embedding <=> $4::vector <= $5` + filters + `
+			ORDER BY c.embedding <=> $4::vector, c.chunk_index, c.id LIMIT $3
+		), keyword AS (
+			SELECT id, ROW_NUMBER() OVER (ORDER BY score DESC, chunk_index, id) AS rank_ix
+			FROM lexical
 		)
-		-- 3. RRF fusion & hydration: union both candidate sets, compute weighted 1/(k + rank) score,
+		-- RRF fusion & hydration: union both candidate sets, compute weighted 1/(k + rank) score,
 		--    join back to chunk/document rows to return full payload and true cosine distance.
 		SELECT
 			d.id,
@@ -229,16 +244,20 @@ func (r *KnowledgeRepository) SearchPolicyChunks(
 			c.chunk_index,
 			c.content,
 			c.metadata,
-			c.embedding <=> $1::vector AS distance,
-			COALESCE(1.0::float8 / ($6::float8 + s.rank_ix), 0.0) * $7::float8 +
-				COALESCE(1.0::float8 / ($6::float8 + k.rank_ix), 0.0) * $8::float8 AS rrf_score
+			c.embedding <=> $4::vector AS distance,
+			COALESCE(1.0::float8 / ($7::float8 + s.rank_ix), 0.0) * $8::float8 +
+				COALESCE(1.0::float8 / ($7::float8 + k.rank_ix), 0.0) * $9::float8 AS rrf_score, 0::float8 AS keyword_score
 		FROM semantic AS s
 		FULL OUTER JOIN keyword AS k ON k.id = s.id
 		JOIN policy_chunks AS c ON c.id = COALESCE(s.id, k.id)
 		JOIN documents AS d ON d.id = c.document_id
-		ORDER BY rrf_score DESC, distance ASC, c.chunk_index ASC
-		LIMIT $5
-	`, strings.Join(semanticConds, " AND "), strings.Join(keywordConds, " AND "))
+		ORDER BY rrf_score DESC, distance ASC, c.chunk_index ASC, c.id
+		LIMIT $6
+	`
+	return r.queryChunks(ctx, sqlQuery, args...)
+}
+
+func (r *KnowledgeRepository) queryChunks(ctx context.Context, sqlQuery string, args ...any) ([]models.PolicySearchResult, error) {
 
 	rows, err := r.pool.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -263,6 +282,7 @@ func (r *KnowledgeRepository) SearchPolicyChunks(
 			&rawChunkMeta,
 			&res.Distance,
 			&res.RRFScore,
+			&res.KeywordScore,
 		); err != nil {
 			return nil, fmt.Errorf("scan policy search result: %w", err)
 		}

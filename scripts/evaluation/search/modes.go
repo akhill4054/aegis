@@ -55,50 +55,7 @@ func searchSemanticOnly(
 		LIMIT %s
 	`, strings.Join(conditions, " AND "), limitPlaceholder)
 
-	return queryRawSearchOutputs(ctx, pool, sqlQuery, args, false)
-}
-
-// searchKeywordOnly runs the PostgreSQL full-text search branch directly for baseline
-// comparison without modifying the production repository implementation.
-func searchKeywordOnly(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	query string,
-	opts searchmodels.SearchOptions,
-) ([]searchResultOutput, error) {
-	conditions := []string{"c.fts @@ websearch_to_tsquery('english', $1)"}
-	args := []any{strings.TrimSpace(query)}
-
-	if docCode := strings.TrimSpace(opts.DocumentCode); docCode != "" {
-		args = append(args, docCode)
-		conditions = append(conditions, fmt.Sprintf("d.document_code = $%d", len(args)))
-	}
-	if opts.DocumentID != nil {
-		args = append(args, *opts.DocumentID)
-		conditions = append(conditions, fmt.Sprintf("d.id = $%d", len(args)))
-	}
-
-	args = append(args, opts.TopK)
-	limitPlaceholder := fmt.Sprintf("$%d", len(args))
-
-	sqlQuery := fmt.Sprintf(`
-		SELECT
-			d.id,
-			d.document_code,
-			d.metadata,
-			c.id,
-			c.chunk_index,
-			c.content,
-			c.metadata,
-			ts_rank_cd(c.fts, websearch_to_tsquery('english', $1)) AS keyword_score
-		FROM policy_chunks AS c
-		JOIN documents AS d ON d.id = c.document_id
-		WHERE %s
-		ORDER BY keyword_score DESC, c.chunk_index ASC
-		LIMIT %s
-	`, strings.Join(conditions, " AND "), limitPlaceholder)
-
-	return queryRawSearchOutputs(ctx, pool, sqlQuery, args, true)
+	return queryRawSearchOutputs(ctx, pool, sqlQuery, args)
 }
 
 func queryRawSearchOutputs(
@@ -106,7 +63,6 @@ func queryRawSearchOutputs(
 	pool *pgxpool.Pool,
 	sqlQuery string,
 	args []any,
-	isKeyword bool,
 ) ([]searchResultOutput, error) {
 	rows, err := pool.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -120,7 +76,6 @@ func queryRawSearchOutputs(
 			item         searchResultOutput
 			rawDocMeta   []byte
 			rawChunkMeta []byte
-			score        float64
 		)
 		if err := rows.Scan(
 			&item.DocumentID,
@@ -130,7 +85,7 @@ func queryRawSearchOutputs(
 			&item.ChunkIndex,
 			&item.Content,
 			&rawChunkMeta,
-			&score,
+			&item.Distance,
 		); err != nil {
 			return nil, fmt.Errorf("scan policy search result: %w", err)
 		}
@@ -145,12 +100,6 @@ func queryRawSearchOutputs(
 		}
 		item.Title = stringFromMeta(item.Metadata, "title")
 		item.PolicyCode = stringFromMeta(item.Metadata, "policy_code")
-		if isKeyword {
-			item.KeywordScore = score
-		} else {
-			item.Distance = score
-		}
-
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -201,6 +150,7 @@ func mapSearchResults(results []searchmodels.PolicySearchResult) []searchResultO
 			Metadata:         res.Metadata,
 			Distance:         res.Distance,
 			RRFScore:         res.RRFScore,
+			KeywordScore:     res.KeywordScore,
 		}
 	}
 	return out

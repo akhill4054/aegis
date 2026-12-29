@@ -127,6 +127,8 @@ def evaluate_question_results(
                 "matched_terms_count": score["matched_terms_count"],
                 "expected_terms_count": score["expected_terms_count"],
                 "is_match": score["is_match"],
+                "matched_terms": score["matched_terms"],
+                "missing_terms": score["missing_terms"],
                 "missing_numbers": score["missing_numbers"],
                 "possible_negation_mismatch": score["possible_negation_mismatch"],
             }

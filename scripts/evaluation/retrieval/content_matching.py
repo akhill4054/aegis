@@ -127,6 +127,8 @@ def match_expected_against_text(
         return {
             "expected_terms_count": 0,
             "matched_terms_count": 0,
+            "matched_terms": [],
+            "missing_terms": [],
             "term_coverage": 0.0,
             "is_match": False,
             "missing_numbers": [],
@@ -147,6 +149,8 @@ def match_expected_against_text(
     return {
         "expected_terms_count": len(expected_tokens),
         "matched_terms_count": len(matched_tokens),
+        "matched_terms": sorted(matched_tokens),
+        "missing_terms": sorted(expected_tokens - retrieved_tokens),
         "term_coverage": round(coverage, 4),
         "is_match": coverage >= threshold,
         "missing_numbers": missing_numbers,

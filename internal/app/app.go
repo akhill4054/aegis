@@ -30,6 +30,22 @@ type App struct {
 
 // New loads configuration and initializes the shared Aegis dependencies.
 func New(ctx context.Context) (*App, error) {
+	a, err := NewWorkflow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a.SessionService, err = database.NewSessionService(a.Pool, a.Config.ADKAutoMigrate)
+	if err != nil {
+		a.Close()
+		return nil, fmt.Errorf("initialize session service: %w", err)
+	}
+	slog.Info("Session service initialized")
+	return a, nil
+}
+
+// NewWorkflow initializes agent dependencies without opening a persistent session store.
+// Callers provide their own session service and must close the returned App.
+func NewWorkflow(ctx context.Context) (*App, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("load configuration: %w", err)
@@ -73,7 +89,7 @@ func New(ctx context.Context) (*App, error) {
 	)
 
 	knowledgeService := search.NewKnowledgeService(
-		searchrepo.NewKnowledgeRepository(pool),
+		searchrepo.NewKnowledgeRepository(pool, cfg.PolicyMinTermCoverage),
 		piiService,
 		embedder,
 		cfg.PolicyMaxDistance,
@@ -89,22 +105,11 @@ func New(ctx context.Context) (*App, error) {
 	}
 	slog.Info("Agent initialized", "use_local_model", cfg.UseLocalModel)
 
-	sessionService, err := database.NewSessionService(pool, cfg.ADKAutoMigrate)
-	if err != nil {
-		if closeErr := piiService.Close(); closeErr != nil {
-			slog.Warn("Failed to close PII service during cleanup", "error", closeErr)
-		}
-		pool.Close()
-		return nil, fmt.Errorf("initialize session service: %w", err)
-	}
-	slog.Info("Session service initialized")
-
 	return &App{
-		Config:         cfg,
-		Pool:           pool,
-		PIIService:     piiService,
-		RootAgent:      rootAgent,
-		SessionService: sessionService,
+		Config:     cfg,
+		Pool:       pool,
+		PIIService: piiService,
+		RootAgent:  rootAgent,
 	}, nil
 }
 
